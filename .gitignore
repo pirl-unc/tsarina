@@ -38,3 +38,7 @@ uv.lock
 # regeneration sidecar (scripts/regenerate_table.py dry run)
 *.regen.csv
 node_modules/
+
+# generated vaccine docs bundle (fetched from GitHub release docs-data-v1)
+docs/vaccine-results/
+docs/vaccine-example/

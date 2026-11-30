@@ -99,9 +99,10 @@ A mixed-integer allocation model uses binary segment/proteoform/peptide indicato
 
 Independent verification rechecks native coordinates, exact positive-MS evidence and allele assignments, length accounting, coverage calculations, restriction-tier constraints, normal-tissue 8-mers and the non-CTA proteome. It does not validate synthetic junctions because no new concatenated antigen has been generated.
 
-Run the repository’s [`scripts/analyze_vaccine_tradeoffs.py`](https://github.com/pirl-unc/tsarina/blob/main/scripts/analyze_vaccine_tradeoffs.py) with the saved report downloads and its `data.json`; SciPy with `optimize.milp` is required:
+Run the repository’s [`scripts/analyze_vaccine_tradeoffs.py`](https://github.com/pirl-unc/tsarina/blob/main/scripts/analyze_vaccine_tradeoffs.py) with the saved report downloads and its `data.json` (fetched from the `docs-data-v1` release bundle); SciPy with `optimize.milp` is required:
 
 ```bash
+python scripts/fetch_docs_data.py
 python scripts/analyze_vaccine_tradeoffs.py \
   --input-root docs/vaccine-results/downloads \
   --report-json docs/vaccine-results/data.json \

@@ -9,6 +9,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Fetch vaccine docs release bundle
+        run: python3 scripts/fetch_docs_data.py
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
@@ -62,11 +64,11 @@ jobs:
 
       - name: Lint with ruff
         run: |
-          ruff check tsarina tests scripts/develop.py scripts/analyze_vaccine_tradeoffs.py scripts/regenerate_gene_ms_safety_evidence.py examples/cta_vaccine_demo.py
+          ruff check tsarina tests scripts/develop.py scripts/analyze_vaccine_tradeoffs.py scripts/fetch_docs_data.py scripts/regenerate_gene_ms_safety_evidence.py examples/cta_vaccine_demo.py
 
       - name: Check formatting with ruff
         run: |
-          ruff format --check tsarina tests scripts/develop.py scripts/analyze_vaccine_tradeoffs.py scripts/regenerate_gene_ms_safety_evidence.py examples/cta_vaccine_demo.py
+          ruff format --check tsarina tests scripts/develop.py scripts/analyze_vaccine_tradeoffs.py scripts/fetch_docs_data.py scripts/regenerate_gene_ms_safety_evidence.py examples/cta_vaccine_demo.py
 
   test:
     runs-on: ubuntu-latest

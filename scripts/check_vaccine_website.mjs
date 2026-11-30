@@ -5,7 +5,12 @@ import path from 'node:path';
 import {JSDOM} from 'jsdom';
 
 const root=path.resolve(process.argv[2]||'docs/vaccine-results');
-const payload=JSON.parse(fs.readFileSync(path.join(root,'data.json'),'utf8'));
+const dataPath=path.join(root,'data.json');
+if(!fs.existsSync(dataPath)){
+ console.error(`Missing ${dataPath}. Fetch the vaccine docs release bundle first with: python scripts/fetch_docs_data.py`);
+ process.exit(1);
+}
+const payload=JSON.parse(fs.readFileSync(dataPath,'utf8'));
 const dom=new JSDOM(fs.readFileSync(path.join(root,'index.html'),'utf8'),{url:'http://localhost/',runScripts:'outside-only'});
 const w=dom.window;
 w.fetch=async()=>({ok:true,json:async()=>payload});

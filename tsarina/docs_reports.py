@@ -1,9 +1,33 @@
-"""MkDocs hook preserving downloadable, hash-verified saved report artifacts."""
+"""MkDocs hooks for saved report artifacts and optional release docs bundles."""
 
 import json
+import re
 import shutil
 from hashlib import sha256
 from pathlib import Path
+
+DEFAULT_SITE_URL = "https://pirl-unc.github.io/tsarina/"
+EXTERNAL_DOCS_BUNDLES = ("vaccine-results", "vaccine-example")
+
+
+def on_page_markdown(markdown, page, config, **kwargs):
+    """Rewrite links to unfetched release docs bundles to published site URLs.
+
+    When the optional release bundle (``docs/vaccine-results/`` and
+    ``docs/vaccine-example/``) is extracted locally, relative links are left
+    untouched so ``mkdocs build --strict`` validates every target locally.
+    When absent (e.g., an offline checkout), links targeting missing bundle
+    directories are rewritten to ``site_url`` so strict builds stay green
+    without disabling link checks for the rest of the docs.
+    """
+    docs = Path(config["docs_dir"]).resolve()
+    missing = [name for name in EXTERNAL_DOCS_BUNDLES if not (docs / name).is_dir()]
+    if not missing:
+        return markdown
+    site_url = (config.get("site_url") or DEFAULT_SITE_URL).rstrip("/") + "/"
+    prefixes = "|".join(re.escape(name) for name in missing)
+    pattern = re.compile(rf"\]\(((?:{prefixes})/[^)\s]+)\)")
+    return pattern.sub(lambda match: f"]({site_url}{match.group(1)})", markdown)
 
 
 def on_post_build(config, **kwargs):
