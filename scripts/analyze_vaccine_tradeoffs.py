@@ -41,6 +41,13 @@ parser.add_argument(
 args = parser.parse_args()
 if any(t < 0 for t in args.tolerances):
     parser.error("Coverage-loss tolerances must be nonnegative")
+missing = [p for p in (args.input_root, args.report_json) if not p.exists()]
+if missing:
+    joined = ", ".join(str(p) for p in missing)
+    parser.error(
+        f"Missing vaccine report inputs ({joined}). "
+        "Fetch the release bundle first with: python scripts/fetch_docs_data.py"
+    )
 DATA = json.loads(args.report_json.read_text())
 OUTPUT = args.output_dir
 OUTPUT.mkdir(parents=True, exist_ok=True)

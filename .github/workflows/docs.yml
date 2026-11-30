@@ -33,7 +33,13 @@ jobs:
           pip install -e ".[dev]"
           pip install mkdocs
 
-      - name: Build docs
+      - name: Verify offline docs build (without release bundle)
+        run: mkdocs build --strict
+
+      - name: Fetch vaccine docs release bundle
+        run: python scripts/fetch_docs_data.py
+
+      - name: Build docs (with vaccine docs bundle)
         run: mkdocs build --strict
 
       - name: Upload artifact
