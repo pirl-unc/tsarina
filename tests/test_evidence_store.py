@@ -430,5 +430,5 @@ def test_full_evidence_store_open_path_is_invoked_for_multimodality_packages(
         json.dumps({"schema_version": 10, "hitlist_version": "2.1.22"})
     )
     sentinel = SimpleNamespace(directory=pkg, manifest={"schema_version": 10}, bindings={})
-    monkeypatch.setattr("hitlist.EvidenceStore.open", lambda path: sentinel)
+    monkeypatch.setattr("hitlist.evidence_store.EvidenceStore.open", lambda path: sentinel)
     assert open_evidence_store(pkg) is sentinel

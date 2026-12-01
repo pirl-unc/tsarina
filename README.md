@@ -29,14 +29,14 @@ See: [documentation](docs/index.md) and [Ecosystem & Python API](docs/ecosystem-
 | Package | Owns |
 |---|---|
 | [oncoref](https://github.com/pirl-unc/oncoref) | Gene-level CTA & 4-way sex-restricted selection (evaluated human, mouse, and dog), clinical clearance, 1-mm near-self metrics, proteoform groups, 188 curated cancer fusions, TCGA/HPA/GLOBOCAN burden |
-| [hitlist](https://github.com/pirl-unc/hitlist) | Public MS observations (IEDB/CEDAR/studies), cancer vs. healthy vs. sex-reproductive tissue classification, `EvidenceStore`, dataset registry |
+| [hitlist](https://github.com/pirl-unc/hitlist) | Public MS observations (IEDB/CEDAR/studies), canonical organ/vital-organ & sex-reproductive taxonomy, restriction-aware MS attribution, endogenous vs. engineered antigen provenance, recurrent 1-aa mutant ligand discovery, verified packages, dataset registry |
 | [pyensembl](https://github.com/openvax/pyensembl) / [orfdata](https://github.com/openvax/orfdata) | Reference coding proteomes (Ensembl 112 human, 115 mouse, 98 dog) and optional IARC GDC / RefSeq viral ORFs |
 | [mhcgnomes](https://github.com/openvax/mhcgnomes) | HLA, H-2, and DLA allele, serotype, and species parsing |
 | [mhcflurry](https://github.com/openvax/mhcflurry) / [mhctools](https://github.com/openvax/mhctools) / [topiary](https://github.com/openvax/topiary) | MHC presentation and affinity prediction (`pepsickle` + `dnachisel` for vaccine cleavage & mRNA design) |
 
 ## Install
 
-Requires Python 3.11 or newer, `oncoref>=1.55.0`, `hitlist>=2.15.0`, and `datacache>=1.38.0`.
+Requires Python 3.11 or newer, `oncoref>=1.55.0`, `hitlist>=2.49.0`, and `datacache>=1.38.0`.
 
 ```bash
 pip install tsarina

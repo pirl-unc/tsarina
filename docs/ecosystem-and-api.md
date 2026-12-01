@@ -29,7 +29,7 @@ PIRL / OpenVax stack.
 | Package | Role in the stack | What Tsarina reads from it |
 |---|---|---|
 | [oncoref](https://github.com/pirl-unc/oncoref) | Single authority for gene-level cancer specificity | Evaluated human, mouse & dog `CTA_selection`, 4-way sex-restricted eligibility (`CTA-M`/`F`/`MF`/`P` & `RA-*-only`), clinical clearance, 1-mm near-self coverage, proteoform groups, 188 curated cancer fusions, TCGA/HPA/GLOBOCAN burden |
-| [hitlist](https://github.com/pirl-unc/hitlist) | Public immunopeptidomics MS curation & indexing | Normalized IEDB/CEDAR/study observations, cancer vs. somatic vs. sex-specific reproductive tissue flags, verified `EvidenceStore` packages, dataset registry & preflight |
+| [hitlist](https://github.com/pirl-unc/hitlist) | Public immunopeptidomics MS curation & indexing | Normalized IEDB/CEDAR/study observations, canonical organ/vital-organ & sex-reproductive flags, restriction-aware attribution (`attribute_peptides`), endogenous vs. engineered antigen provenance, CEDAR MS mutation claims, 1-aa recurrent mutant ligand discovery (`find_mutant_ligands`), verified packages (`load_observations(..., package=...)`), dataset registry |
 | [pyensembl](https://github.com/openvax/pyensembl) | Ensembl reference proteomes & species registry | Human (Ensembl 112), mouse (Ensembl 115), and dog (Ensembl 98, CanFam3.1) coding sequences for peptide enumeration and self-proteome exclusivity screening |
 | [orfdata](https://github.com/openvax/orfdata) *(optional)* | Viral ORF & GDC reference collections | Three offline IARC GDC oncogenic viral subsets (`cancer-associated` 37, `cancer-causing` 20, `cancer-integrated-driver` 15) and spliced RefSeq viral CDSs (e.g. HPV16 `E1^E4`, `E6*`) |
 | [mhcgnomes](https://github.com/openvax/mhcgnomes) | MHC nomenclature & ontology | Canonical parsing of HLA, H-2, and DLA alleles, serotypes, donor sets, and species validation |
@@ -75,7 +75,7 @@ gene-set helpers, most workflows only need the functions grouped below.
 | `HostContext` / `build_host_context(...)` / `host_compartments(species=...)` / `SEX_RESTRICTION_CODES` | Composable OncoRef host-compartment protection (`pregnant`, `lactating`, `protect_tissues`, `accept_loss_tissues`, `absent_tissues`, `allow_incomplete_scope`) and canonical per-species compartment discovery |
 | `annotate_cta_safety_caveats(...)` / `screen_near_self_1mm(...)` / `annotate_near_self_1mm(...)` | OncoRef 1.55+ CTA safety caveats and 1-aa Hamming near-self screening against OncoRef `Unsafe` / `Unsafe\|Other` |
 | `cancer_fusions(...)` / `fusion_junction_peptides(...)` | Filter OncoRef's 188 curated cancer fusions and enumerate host-exclusive breakpoint-spanning peptides |
-| `HOTSPOT_MUTATIONS` / `mutant_peptides(...)` | Curated driver hotspot mutations and host-exclusive mutant-spanning peptides |
+| `HOTSPOT_MUTATIONS` / `mutant_peptides(...)` / `discover_mutant_ligands(...)` | Curated driver hotspot mutations, host-exclusive mutant-spanning peptides, and Hitlist 2.49+ 1-aa recurrent mutant MS ligand discovery (with WT counterpart MS stats, CEDAR mutation claims, and endogenous vs. engineered provenance) |
 | `viral_peptides(...)` / `orfdata_viral_subsets()` / `orfdata_viral_peptides(...)` | Built-in UniProt oncogenic viruses and optional `orfdata` IARC GDC viral subsets / RefSeq viral ORFs |
 | `panel_names()` / `get_panel(name)` | Built-in population HLA class I panels (`iedb27_ab` through `global54_abc`) |
 

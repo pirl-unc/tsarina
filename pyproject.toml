@@ -30,12 +30,14 @@ dependencies = [
     # Shared OpenVax cache/offline helpers and CLI help/tab-completion styling.
     "datacache>=1.38.0,<2.0.0",
     # hitlist owns artifact freshness (curation-YAML fingerprints in
-    # observations_meta.json, mapping-artifact contract), publishes
-    # MHC_ALLELE_PROVENANCE_VALUES, exposes verified EvidenceStore packages,
-    # structured dataset catalog categories, symlink_status diagnostics,
-    # deduplicated ms_alleles/ms_exact_alleles + evidence-first pMHC sorting,
-    # and OPENVAX_DATA_CACHE / offline / verify / prune helpers (2.15.0+).
-    "hitlist>=2.15.0",
+    # observations_meta.json, mapping-artifact contract), unified verified
+    # package loading (load_observations(..., package=...)), canonical organ
+    # and vital-organ taxonomy (classify_tissue / is_vital_organ),
+    # restriction-aware MS attribution (attribute_peptides / filter_positive_ms),
+    # antigen expression provenance (endogenous vs engineered), CEDAR MS
+    # mutation claims, and 1-aa recurrent mutant ligand discovery
+    # (find_mutant_ligands) (2.49.0+).
+    "hitlist>=2.49.0",
     "mhcgnomes>=3.20.0",
     # Rebuilt cross-species target selection catalog (policy 2026-11-26.2 across
     # evaluated human, mouse, and canine CTAs), host_context.for_host /
@@ -52,7 +54,7 @@ dependencies = [
 
 [project.optional-dependencies]
 vaccine = [
-    "hitlist>=2.15.0",
+    "hitlist>=2.49.0",
     "pyensembl>=2.17.1",  # dog scientific-name aliases across Ensembl's rename
     "matplotlib",
     "mhcflurry>=2.3.32",

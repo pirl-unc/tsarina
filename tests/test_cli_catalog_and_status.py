@@ -20,6 +20,8 @@ import os
 import subprocess
 import sys
 
+import pandas as pd
+
 import tsarina
 
 
@@ -159,6 +161,60 @@ def test_top_level_headline_exports_are_available_and_in_all():
         "design_vaccine",
         "VaccineConfig",
         "CTA_selection_coverage",
+        "discover_mutant_ligands",
     ):
         assert name in tsarina.__all__
         assert hasattr(tsarina, name)
+
+
+def test_catalog_mutations_discover_and_targeted_cli(monkeypatch, capsys):
+    from tsarina.cli import main
+
+    sample = pd.DataFrame(
+        [
+            {
+                "peptide": "VVVGADGVGK",
+                "wt_peptide": "VVVGAGGVGK",
+                "gene": "KRAS",
+                "mutation": "G12D",
+                "n_pmids": 2,
+                "n_ex_vivo_observations": 1,
+                "n_endogenous_observations": 1,
+                "n_engineered_antigen_observations": 0,
+                "n_healthy_observations": 0,
+                "wt_n_healthy_observations": 2,
+                "is_cedar_mutant": True,
+                "alleles": "HLA-A*11:01",
+            }
+        ]
+    )
+    seen = {}
+
+    def _fake_discover(**kwargs):
+        seen.update(kwargs)
+        return sample.copy()
+
+    monkeypatch.setattr("tsarina.mutations.discover_mutant_ligands", _fake_discover)
+
+    monkeypatch.setattr(
+        "sys.argv",
+        ["tsarina", "catalog", "mutations", "--mutation", "KRAS G12D", "--endogenous-only"],
+    )
+    main()
+    out = capsys.readouterr().out
+    assert "VVVGADGVGK" in out
+    assert "KRAS" in out
+    assert seen["mutations"] == ["KRAS G12D"]
+    assert seen["endogenous_only"] is True
+
+    monkeypatch.setattr(
+        "sys.argv",
+        ["tsarina", "catalog", "mutations", "--discover", "--min-pmids", "3", "--format", "csv"],
+    )
+    main()
+    csv_out = capsys.readouterr().out
+    assert "peptide,wt_peptide,gene,mutation" in csv_out
+    assert "VVVGADGVGK,VVVGAGGVGK,KRAS,G12D" in csv_out
+    assert seen["mutations"] is None
+    assert seen["min_pmids"] == 3
+    assert seen["exclude_healthy"] is True

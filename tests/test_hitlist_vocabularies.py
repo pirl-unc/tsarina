@@ -7,8 +7,7 @@ evidence.  Restating them is only safe while something fails when hitlist's own
 vocabulary moves; that is what these tests are.
 """
 
-from hitlist import MHC_ALLELE_PROVENANCE_VALUES
-from hitlist.curation import ALLELE_RESOLUTION_ORDER
+from hitlist.curation import ALLELE_RESOLUTION_ORDER, MHC_ALLELE_PROVENANCE_VALUES
 
 from tsarina.cli_hits import _SUPPORTED_RESOLUTIONS
 from tsarina.spanning import _SAMPLE_NARROWED_PROVENANCES

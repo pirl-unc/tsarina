@@ -13,8 +13,9 @@
 """Recurrent cancer mutation-derived peptides.
 
 Generates peptides spanning recurrent somatic hotspot mutations (KRAS G12,
-BRAF V600E, TP53 hotspots, etc.) and cross-references with IEDB/CEDAR
-mass spec data.
+BRAF V600E, TP53 hotspots, etc.), cross-references with IEDB/CEDAR mass spec
+data, and exposes Hitlist 2.49+'s 1-aa host-reference recurrent mutant ligand
+discovery (:func:`discover_mutant_ligands`).
 
 The mutation list focuses on high-frequency driver mutations that produce
 shared neoantigens -- the same mutant peptide across many patients --
@@ -24,6 +25,7 @@ Typical usage::
 
     from tsarina.mutations import (
         HOTSPOT_MUTATIONS,
+        discover_mutant_ligands,
         mutant_peptides,
         mutant_iedb_overlap,
     )
@@ -31,12 +33,16 @@ Typical usage::
     # Generate mutant-spanning peptides absent from reference-human proteins
     df = mutant_peptides()
 
-    # Check IEDB overlap
-    hits = mutant_iedb_overlap(iedb_path="mhc_ligand_full.csv")
+    # Discover recurrent 1-aa mutant MS ligands from Hitlist (human/mouse/dog)
+    discovered = discover_mutant_ligands(min_pmids=2, endogenous_only=True)
+
+    # Query specific hotspot mutations with WT counterpart MS & CEDAR provenance
+    kras_hits = discover_mutant_ligands(mutations=["KRAS G12D", "TP53 R175H"])
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
 
 import pandas as pd
@@ -411,6 +417,141 @@ def mutant_peptides(
     return out
 
 
+def _normalize_mutation_tokens(mutations: str | Iterable[str | dict]) -> list[str]:
+    """Normalize mutation inputs into Hitlist ``GENE:R123H`` tokens.
+
+    Accepts ``"KRAS:G12D"``, comma-separated ``"KRAS:G12D,TP53:R175H"``,
+    space-separated Tsarina labels like ``"KRAS G12D"``, or hotspot dicts from
+    :data:`HOTSPOT_MUTATIONS`.
+    """
+    items: list[str | dict]
+    if isinstance(mutations, str):
+        items = [part.strip() for part in mutations.split(",") if part.strip()]
+    else:
+        items = list(mutations)
+
+    tokens: list[str] = []
+    for item in items:
+        if isinstance(item, dict):
+            gene = str(item.get("gene", "")).strip()
+            ref = str(item.get("ref_aa", "")).strip()
+            pos = item.get("protein_position")
+            alt = str(item.get("alt_aa", "")).strip()
+            if not (gene and ref and pos and alt):
+                raise ValueError(f"Incomplete mutation dictionary: {item!r}")
+            tokens.append(f"{gene}:{ref}{int(pos)}{alt}")
+            continue
+        raw = str(item).strip()
+        if not raw:
+            continue
+        if ":" in raw:
+            tokens.append(raw)
+        else:
+            parts = raw.split()
+            if len(parts) == 2:
+                tokens.append(f"{parts[0]}:{parts[1]}")
+            else:
+                tokens.append(raw)
+    return tokens
+
+
+def discover_mutant_ligands(
+    mutations: str | Iterable[str | dict] | None = None,
+    *,
+    min_pmids: int = 2,
+    host_species: str = "human",
+    mhc_species: str | None = None,
+    proteome_id: str | None = None,
+    exclude_healthy: bool | None = None,
+    exclude_peptides: str | Iterable[str] = (),
+    length_min: int = 8,
+    length_max: int = 11,
+    endogenous_only: bool = False,
+) -> pd.DataFrame:
+    """Discover or look up 1-aa mutant MHC ligands via Hitlist 2.49+ (#1014, #1019).
+
+    Wraps :func:`hitlist.find_mutant_ligands` with Tsarina's species resolution,
+    accepts either de novo discovery (``mutations=None``) or targeted mutations
+    (``"KRAS G12D"``, ``"KRAS:G12D"``, or :data:`HOTSPOT_MUTATIONS` dicts), and
+    surfaces wild-type counterpart MS stats, CEDAR mutation claims
+    (``is_cedar_mutant``, ``cedar_mutation_raw``), and endogenous vs engineered
+    antigen expression provenance (``n_endogenous_observations``,
+    ``n_engineered_antigen_observations``).
+
+    Parameters
+    ----------
+    mutations
+        ``None`` for de novo discovery of recurrent 1-aa cancer ligands absent
+        from the host reference proteome, or a mutation specification (string,
+        iterable of ``"GENE:R123H"`` / ``"GENE R123H"`` strings, or hotspot
+        dicts).
+    min_pmids
+        Minimum distinct studies required in discovery mode (default 2).
+    host_species, mhc_species
+        Host/MHC species resolved through :func:`tsarina.species.resolve_species_context`
+        (supports human, mouse, and dog).
+    proteome_id
+        Optional explicit Hitlist reference ``proteome_id``.
+    exclude_healthy
+        Exclude peptides observed in healthy tissues. Defaults to Hitlist's
+        policy (``True`` in discovery mode, ``False`` in targeted mode).
+    exclude_peptides
+        Optional peptide sequence(s) to exclude (e.g. known germline variants).
+    length_min, length_max
+        Inclusive peptide length bounds (default 8-11 for MHC class I).
+    endogenous_only
+        When ``True``, keep only ligands with at least one curated endogenous
+        (``n_endogenous_observations > 0``) or primary ex vivo
+        (``n_ex_vivo_observations > 0``) observation, filtering out hits
+        observed solely in engineered/overexpressing cell lines.
+    """
+    from hitlist import find_mutant_ligands
+
+    from .species import resolve_species_context
+
+    ctx = resolve_species_context(host_species, mhc_species=mhc_species)
+    normalized_mutations = _normalize_mutation_tokens(mutations) if mutations is not None else None
+
+    out = find_mutant_ligands(
+        mutations=normalized_mutations,
+        min_pmids=min_pmids,
+        species=ctx.mhc_species,
+        proteome_id=proteome_id,
+        exclude_healthy=exclude_healthy,
+        exclude_peptides=exclude_peptides,
+        length_min=length_min,
+        length_max=length_max,
+    )
+
+    if endogenous_only and not out.empty:
+        n_endog = pd.to_numeric(out.get("n_endogenous_observations", 0), errors="coerce").fillna(0)
+        n_ex_vivo = pd.to_numeric(out.get("n_ex_vivo_observations", 0), errors="coerce").fillna(0)
+        out = out.loc[(n_endog > 0) | (n_ex_vivo > 0)].reset_index(drop=True)
+
+    out.attrs["species_context"] = ctx.to_provenance()
+    return out
+
+
+def _cedar_mutation_summary(hits: pd.DataFrame) -> pd.DataFrame | None:
+    """Summarize CEDAR mutation claims per peptide when present on observations."""
+    if hits.empty or "peptide" not in hits.columns or "epitope_mutation_raw" not in hits.columns:
+        return None
+    rows: list[dict[str, object]] = []
+    for pep, grp in hits.groupby("peptide", sort=False):
+        claims = sorted(
+            {str(val).strip() for val in grp["epitope_mutation_raw"].dropna() if str(val).strip()}
+        )
+        raw = ";".join(claims)
+        rows.append(
+            {
+                "peptide": str(pep),
+                "is_cedar_mutant": bool(raw),
+                "cedar_mutation_raw": raw,
+            }
+        )
+    return pd.DataFrame(rows)
+
+
 def mutant_iedb_overlap(
     mutations: list[dict] | None = None,
     lengths: tuple[int, ...] = (8, 9, 10, 11),
@@ -481,6 +622,11 @@ def mutant_iedb_overlap(
         )
         summary = summarize_ms_attribution(attributed, group_cols=("peptide",))
         mdf = mdf.merge(summary, on="peptide", how="left")
+        cedar_summary = _cedar_mutation_summary(hits)
+        if cedar_summary is not None:
+            mdf = mdf.merge(cedar_summary, on="peptide", how="left")
+            mdf["is_cedar_mutant"] = mdf["is_cedar_mutant"].fillna(False).astype(bool)
+            mdf["cedar_mutation_raw"] = mdf["cedar_mutation_raw"].fillna("").astype(str)
         mdf["iedb_hit_count"] = (
             pd.to_numeric(mdf["ms_hit_count"], errors="coerce").fillna(0).astype(int)
         )
@@ -501,6 +647,11 @@ def mutant_iedb_overlap(
     hit_summary = aggregate_ms_hits_for_iedb_columns(hits)
 
     mdf = mdf.merge(hit_summary, on="peptide", how="left")
+    cedar_summary = _cedar_mutation_summary(hits)
+    if cedar_summary is not None:
+        mdf = mdf.merge(cedar_summary, on="peptide", how="left")
+        mdf["is_cedar_mutant"] = mdf["is_cedar_mutant"].fillna(False).astype(bool)
+        mdf["cedar_mutation_raw"] = mdf["cedar_mutation_raw"].fillna("").astype(str)
     mdf["has_iedb_hit"] = mdf["iedb_hit_count"].notna() & (mdf["iedb_hit_count"] > 0)
     mdf["iedb_hit_count"] = mdf["iedb_hit_count"].fillna(0).astype(int)
     mdf["iedb_alleles"] = mdf["iedb_alleles"].fillna("")

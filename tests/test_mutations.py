@@ -221,3 +221,128 @@ def test_mutant_iedb_overlap_uses_public_ms_loader(monkeypatch):
     hit_row = out[out["peptide"] == "MSPEPTIDE"].iloc[0]
     assert bool(hit_row["has_iedb_hit"]) is True
     assert hit_row["iedb_alleles"] == "HLA-A*02:01"
+
+
+def test_mutant_iedb_overlap_propagates_cedar_and_antigen_provenance(monkeypatch):
+    from tsarina.mutations import mutant_iedb_overlap
+
+    monkeypatch.setattr(
+        "tsarina.mutations.mutant_peptides",
+        lambda **kw: pd.DataFrame(
+            {
+                "peptide": ["VVVGADGVGK", "HMTEVVRHC"],
+                "mutation": ["G12D", "R175H"],
+            }
+        ),
+        raising=True,
+    )
+    obs = pd.DataFrame(
+        [
+            {
+                "peptide": "VVVGADGVGK",
+                "mhc_restriction": "HLA-A*11:01",
+                "is_monoallelic": True,
+                "is_ms_observation": True,
+                "src_cancer": True,
+                "src_ex_vivo": True,
+                "antigen_expression_mode": "endogenous",
+                "epitope_mutation_raw": "G12D",
+                "pmid": "30000001",
+            },
+            {
+                "peptide": "HMTEVVRHC",
+                "mhc_restriction": "HLA-A*02:01",
+                "is_monoallelic": False,
+                "is_ms_observation": True,
+                "src_cancer": True,
+                "src_cell_line": True,
+                "antigen_expression_mode": "minigene",
+                "epitope_mutation_raw": "R175H",
+                "pmid": "30000002",
+            },
+        ]
+    )
+
+    out = mutant_iedb_overlap(
+        requested_alleles=["HLA-A*11:01", "HLA-A*02:01"],
+        observations=obs,
+    ).set_index("peptide")
+
+    assert bool(out.loc["VVVGADGVGK", "is_cedar_mutant"]) is True
+    assert out.loc["VVVGADGVGK", "cedar_mutation_raw"] == "G12D"
+    assert int(out.loc["VVVGADGVGK", "n_endogenous_observations"]) == 1
+    assert int(out.loc["VVVGADGVGK", "n_engineered_antigen_observations"]) == 0
+    assert int(out.loc["HMTEVVRHC", "n_endogenous_observations"]) == 0
+    assert int(out.loc["HMTEVVRHC", "n_engineered_antigen_observations"]) == 1
+
+
+def test_discover_mutant_ligands_normalizes_inputs_and_filters_endogenous(monkeypatch):
+    from tsarina import discover_mutant_ligands
+
+    captured = {}
+    sample = pd.DataFrame(
+        [
+            {
+                "peptide": "VVVGADGVGK",
+                "wt_peptide": "VVVGAGGVGK",
+                "gene": "KRAS",
+                "mutation": "G12D",
+                "n_rows": 4,
+                "n_pmids": 2,
+                "n_ex_vivo_observations": 1,
+                "n_cell_line_observations": 3,
+                "n_healthy_observations": 0,
+                "n_endogenous_observations": 1,
+                "n_engineered_antigen_observations": 0,
+                "alleles": "HLA-A*11:01",
+                "is_cedar_mutant": True,
+                "cedar_mutation_raw": "G12D",
+                "wt_n_rows": 3,
+                "wt_n_healthy_observations": 2,
+                "wt_alleles": "HLA-A*11:01",
+            },
+            {
+                "peptide": "HMTEVVRHC",
+                "wt_peptide": "HMTEVVRRC",
+                "gene": "TP53",
+                "mutation": "R175H",
+                "n_rows": 2,
+                "n_pmids": 1,
+                "n_ex_vivo_observations": 0,
+                "n_cell_line_observations": 2,
+                "n_healthy_observations": 0,
+                "n_endogenous_observations": 0,
+                "n_engineered_antigen_observations": 2,
+                "alleles": "HLA-A*02:01",
+                "is_cedar_mutant": False,
+                "cedar_mutation_raw": "",
+                "wt_n_rows": 0,
+                "wt_n_healthy_observations": 0,
+                "wt_alleles": "",
+            },
+        ]
+    )
+
+    def _fake_find(**kwargs):
+        captured.update(kwargs)
+        return sample.copy()
+
+    monkeypatch.setattr("hitlist.find_mutant_ligands", _fake_find)
+
+    all_hits = discover_mutant_ligands(
+        mutations=["KRAS G12D", "TP53:R175H", HOTSPOT_MUTATIONS[5]],
+        host_species="human",
+    )
+    assert captured["mutations"] == ["KRAS:G12D", "TP53:R175H", "BRAF:V600E"]
+    assert captured["species"] == "Homo sapiens"
+    assert len(all_hits) == 2
+    assert all_hits.attrs["species_context"]["host_species"] == "Homo sapiens"
+
+    endog = discover_mutant_ligands(mutations="KRAS G12D, TP53 R175H", endogenous_only=True)
+    assert captured["mutations"] == ["KRAS:G12D", "TP53:R175H"]
+    assert endog["peptide"].tolist() == ["VVVGADGVGK"]
+
+    discover_mutant_ligands(host_species="mouse", min_pmids=3)
+    assert captured["mutations"] is None
+    assert captured["species"] == "Mus musculus"
+    assert captured["min_pmids"] == 3
