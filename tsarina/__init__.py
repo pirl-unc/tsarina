@@ -38,7 +38,8 @@ Target & allele catalogs
   across human, mouse, and dog.
 - ``cancer_fusions`` / ``fusion_junction_peptides`` — OncoRef curated cancer
   fusions and host-exclusive breakpoint k-mer enumeration.
-- ``HOTSPOT_MUTATIONS`` / ``mutant_peptides`` — curated hotspot driver mutations.
+- ``HOTSPOT_MUTATIONS`` / ``mutant_peptides`` / ``discover_mutant_ligands`` —
+  curated hotspot driver mutations and recurrent 1-aa mutant MS ligand discovery.
 - ``viral_peptides`` / ``orfdata_viral_subsets`` / ``orfdata_viral_peptides`` —
   built-in UniProt oncogenic viruses and optional ``orfdata`` IARC GDC panels.
 - ``panel_names`` / ``get_panel`` — built-in population HLA allele panels.
@@ -113,7 +114,7 @@ if TYPE_CHECKING:
     )
     from .ms_attribution import attribute_ms_evidence, summarize_ms_attribution
     from .ms_evidence import annotate_ms_detectability, cta_healthy_tissue_ms_hits
-    from .mutations import HOTSPOT_MUTATIONS, mutant_peptides
+    from .mutations import HOTSPOT_MUTATIONS, discover_mutant_ligands, mutant_peptides
     from .near_self import (
         annotate_cta_safety_caveats,
         annotate_near_self_1mm,
@@ -214,6 +215,7 @@ _LAZY = {
     "cta_healthy_tissue_ms_hits": (".ms_evidence", "cta_healthy_tissue_ms_hits"),
     "cta_symbol_for_alias": (".gene_sets", "cta_symbol_for_alias"),
     "design_vaccine": (".vaccine", "design_vaccine"),
+    "discover_mutant_ligands": (".mutations", "discover_mutant_ligands"),
     "evidence_store_provenance": (".evidence_store", "evidence_store_provenance"),
     "fusion_junction_peptides": (".fusions", "fusion_junction_peptides"),
     "get_panel": (".alleles", "get_panel"),
@@ -320,6 +322,7 @@ __all__ = [
     "cta_healthy_tissue_ms_hits",
     "cta_symbol_for_alias",
     "design_vaccine",
+    "discover_mutant_ligands",
     "evidence_store_provenance",
     "fusion_junction_peptides",
     "get_panel",

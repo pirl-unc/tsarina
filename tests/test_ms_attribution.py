@@ -346,3 +346,53 @@ def test_personalize_viral_and_mutant_share_attribution_contract(monkeypatch):
         observations=obs,
     )
     assert set(tp["peptide"]) == {"SLLQHLIGL", "YMLDLQPET"}
+
+
+def test_attribute_ms_evidence_surfaces_hitlist_organ_and_antigen_provenance():
+    """Hitlist 2.49 delegation preserves canonical_organ, vital_organ, and antigen_expression_mode."""
+    obs = pd.DataFrame(
+        [
+            {
+                "peptide": "VVVGADGVGK",
+                "mhc_restriction": "HLA-A*11:01",
+                "mhc_allele_provenance": "exact",
+                "is_monoallelic": True,
+                "is_ms_observation": True,
+                "source_tissue": "heart muscle",
+                "src_cancer": False,
+                "src_healthy_tissue": True,
+                "antigen_expression_mode": "endogenous",
+                "pmid": "31000001",
+            },
+            {
+                "peptide": "VVVGADGVGK",
+                "mhc_restriction": "HLA-A*11:01",
+                "mhc_allele_provenance": "exact",
+                "is_monoallelic": True,
+                "is_ms_observation": True,
+                "source_tissue": "K-562",
+                "src_cancer": True,
+                "src_cell_line": True,
+                "src_healthy_tissue": False,
+                "antigen_expression_mode": "minigene",
+                "pmid": "31000002",
+            },
+        ]
+    )
+    attributed = attribute_ms_evidence(
+        ["VVVGADGVGK"],
+        obs,
+        requested_alleles=["HLA-A*11:01"],
+    )
+    assert attributed["canonical_organ"].tolist() == ["heart", "other"]
+    assert attributed["is_vital_organ"].tolist() == [True, False]
+    assert attributed["antigen_expression_mode"].tolist() == ["endogenous", "minigene"]
+
+    summary = summarize_ms_attribution(attributed).set_index("peptide")
+    row = summary.loc["VVVGADGVGK"]
+    assert int(row["ms_hit_count"]) == 2
+    assert int(row["n_endogenous_observations"]) == 1
+    assert int(row["n_engineered_antigen_observations"]) == 1
+    assert int(row["n_monoallelic_observations"]) == 2
+    assert bool(row["ms_in_vital_organ"]) is True
+    assert row["ms_vital_organs"] == "heart"

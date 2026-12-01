@@ -122,15 +122,18 @@ def collect_status() -> dict[str, object]:
     )
 
     # Hitlist index & registrations (strictly read-only)
+    from hitlist.observations import observations_cache_is_current, observations_path
+
     ddir = data_dir()
-    obs_path = ddir / "observations.parquet"
-    meta_path = ddir / "observations_meta.json"
+    obs_path = observations_path()
+    meta_path = obs_path.with_name("observations_meta.json")
     obs_meta: dict[str, object] = {}
     if meta_path.exists():
         try:
             obs_meta = json.loads(meta_path.read_text())
         except Exception:
             obs_meta = {}
+    obs_current = observations_cache_is_current() if obs_path.exists() else None
 
     registered: dict[str, str] = {}
     registered_symlinks: dict[str, str] = {}
@@ -175,6 +178,7 @@ def collect_status() -> dict[str, object]:
             "version": _pkg_version("hitlist"),
             "data_dir": str(ddir),
             "observations_built": obs_path.exists(),
+            "observations_current": obs_current,
             "observations_rows": obs_meta.get("n_rows"),
             "observations_peptides": obs_meta.get("n_peptides"),
             "observations_artifact_version": obs_meta.get("artifact_version"),
@@ -643,10 +647,103 @@ def _catalog_panels(args: argparse.Namespace) -> None:
 
 
 def _catalog_mutations(args: argparse.Namespace) -> None:
+    discover = bool(getattr(args, "discover", False))
+    requested_mutations = getattr(args, "mutation", None) or []
+    fmt = "json" if getattr(args, "json", False) else getattr(args, "format", "table")
+
+    if discover or requested_mutations:
+        from .mutations import discover_mutant_ligands
+
+        include_healthy = bool(getattr(args, "include_healthy", False))
+        exclude_healthy = False if include_healthy else (True if discover else None)
+        df = discover_mutant_ligands(
+            mutations=requested_mutations if requested_mutations else None,
+            min_pmids=int(getattr(args, "min_pmids", 2)),
+            host_species=getattr(args, "species", "human"),
+            exclude_healthy=exclude_healthy,
+            length_min=int(getattr(args, "length_min", 8)),
+            length_max=int(getattr(args, "length_max", 11)),
+            endogenous_only=bool(getattr(args, "endogenous_only", False)),
+        )
+        total_rows = len(df)
+        top = getattr(args, "top", 50)
+        if top is not None:
+            if top <= 0:
+                print("Error: --top must be a positive integer.", file=sys.stderr)
+                sys.exit(1)
+            df = df.head(top)
+
+        if fmt == "csv":
+            print(df.to_csv(index=False), end="")
+            return
+        if fmt == "json":
+            print(json.dumps(df.to_dict(orient="records"), indent=2))
+            return
+        if df.empty:
+            print("No matching mutant MHC ligands found.")
+            return
+
+        rows = [
+            [
+                str(r.peptide),
+                str(r.gene),
+                str(r.mutation),
+                str(r.wt_peptide),
+                str(int(r.n_pmids)),
+                str(int(r.n_ex_vivo_observations)),
+                str(int(r.n_endogenous_observations)),
+                str(int(r.n_engineered_antigen_observations)),
+                str(int(r.n_healthy_observations)),
+                str(int(r.wt_n_healthy_observations)),
+                "yes" if bool(r.is_cedar_mutant) else "",
+                str(r.alleles or ""),
+            ]
+            for r in df.itertuples(index=False)
+        ]
+        print(
+            _plain_table(
+                [
+                    "peptide",
+                    "gene",
+                    "mutation",
+                    "wt_peptide",
+                    "pmids",
+                    "ex_vivo",
+                    "endog",
+                    "eng",
+                    "healthy",
+                    "wt_hlthy",
+                    "cedar",
+                    "alleles",
+                ],
+                rows,
+            )
+        )
+        if total_rows > len(df):
+            print(f"\nShowing {len(df)} of {total_rows} mutant ligands (pass --top N for more).")
+        return
+
     from .mutations import HOTSPOT_MUTATIONS
 
-    if args.json:
+    if fmt == "json":
         print(json.dumps(HOTSPOT_MUTATIONS, indent=2))
+        return
+    if fmt == "csv":
+        import pandas as pd
+
+        frame = pd.DataFrame(
+            [
+                {
+                    "label": m["label"],
+                    "gene": m["gene"],
+                    "change": f"{m['ref_aa']}{m['protein_position']}{m['alt_aa']}",
+                    "cancers": ";".join(m.get("cancer_types", [])),
+                    "notes": m.get("frequency_note", ""),
+                }
+                for m in HOTSPOT_MUTATIONS
+            ]
+        )
+        print(frame.to_csv(index=False), end="")
         return
     rows = [
         [
@@ -931,7 +1028,66 @@ def build_catalog_parser(sub: argparse._SubParsersAction) -> argparse.ArgumentPa
     p_panels.add_argument("--json", action="store_true", help="Machine-readable JSON output")
     p_panels.set_defaults(func=_catalog_panels)
 
-    p_muts = cat_sub.add_parser("mutations", help="List curated hotspot cancer mutations")
+    p_muts = cat_sub.add_parser(
+        "mutations",
+        help="List curated hotspot mutations or discover recurrent 1-aa mutant MS ligands",
+    )
+    p_muts.add_argument(
+        "--discover",
+        action="store_true",
+        help="Discover recurrent 1-aa mutant MS ligands from public Hitlist observations",
+    )
+    p_muts.add_argument(
+        "--mutation",
+        action="append",
+        default=None,
+        help="Query MS support for a specific mutation (e.g. KRAS:G12D or 'KRAS G12D'; repeatable)",
+    )
+    p_muts.add_argument(
+        "--min-pmids",
+        type=int,
+        default=2,
+        help="Minimum distinct PMIDs in --discover mode (default 2)",
+    )
+    p_muts.add_argument(
+        "--species",
+        default="human",
+        help="Host species for MS mutant lookup (human, mouse, dog; default human)",
+    )
+    p_muts.add_argument(
+        "--include-healthy",
+        action="store_true",
+        help="Retain mutant ligands also observed in healthy tissues",
+    )
+    p_muts.add_argument(
+        "--endogenous-only",
+        action="store_true",
+        help="Keep only ligands with endogenous or ex vivo tumor MS observations",
+    )
+    p_muts.add_argument(
+        "--length-min",
+        type=int,
+        default=8,
+        help="Minimum peptide length for MS mutant lookup (default 8)",
+    )
+    p_muts.add_argument(
+        "--length-max",
+        type=int,
+        default=11,
+        help="Maximum peptide length for MS mutant lookup (default 11)",
+    )
+    p_muts.add_argument(
+        "--top",
+        type=int,
+        default=50,
+        help="Maximum mutant ligand rows to show in --discover/--mutation mode (default 50)",
+    )
+    p_muts.add_argument(
+        "--format",
+        choices=("table", "csv", "json"),
+        default="table",
+        help="Output format: table, csv, or json (default table)",
+    )
     p_muts.add_argument("--json", action="store_true", help="Machine-readable JSON output")
     p_muts.set_defaults(func=_catalog_mutations)
 

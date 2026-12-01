@@ -14,12 +14,9 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 import pandas as pd
-
-from .tiers import SAFETY_TISSUE_GROUPS, VITAL_TISSUE_MS_NAMES
 
 SOURCE_FLAG_OUTPUTS: dict[str, str] = {
     "src_cancer": "ms_cancer",
@@ -87,46 +84,17 @@ def filter_positive_ms_observations(
     include_binding: bool = False,
     include_other: bool = False,
 ) -> pd.DataFrame:
-    """Filter raw or cached observations using Hitlist's positive-MS contract (#199).
+    """Filter raw or cached observations using Hitlist's positive-MS contract (#199, hitlist#1015).
 
-    Uses ``is_ms_observation`` when present, otherwise recomputes admission
-    through :func:`hitlist.assays.annotate_assays` when assay metadata columns
-    are available. Structural, unknown, conflicting, and negative-MS records
-    are excluded from MS-only queries rather than admitted by the complement
-    of ``is_binding_assay``. Binding inclusion stays separate from other
-    non-MS modalities.
+    Delegates directly to :func:`hitlist.aggregate.filter_positive_ms`.
     """
-    if hits.empty or (include_binding and include_other):
-        return hits
+    from hitlist.aggregate import filter_positive_ms
 
-    from hitlist.assays import ASSAY_COLUMNS, annotate_assays
-
-    has_assay_cols = bool(set(ASSAY_COLUMNS) & set(hits.columns))
-    annotated = annotate_assays(hits.reindex(columns=ASSAY_COLUMNS)) if has_assay_cols else None
-
-    if "is_ms_observation" in hits.columns:
-        ms_mask = hits["is_ms_observation"].fillna(False).astype(bool)
-    elif annotated is not None:
-        ms_mask = annotated["is_ms_observation"].astype(bool)
-    elif "is_binding_assay" in hits.columns:
-        ms_mask = ~hits["is_binding_assay"].fillna(False).astype(bool)
-    else:
-        ms_mask = pd.Series(True, index=hits.index)
-
-    if annotated is not None:
-        binding_mask = annotated["is_binding_assay"].astype(bool)
-    elif "is_binding_assay" in hits.columns:
-        binding_mask = hits["is_binding_assay"].fillna(False).astype(bool)
-    else:
-        binding_mask = pd.Series(False, index=hits.index)
-
-    if include_binding:
-        keep = ms_mask | binding_mask
-    elif include_other:
-        keep = ms_mask | ~binding_mask
-    else:
-        keep = ms_mask
-    return hits[keep].copy()
+    return filter_positive_ms(
+        hits,
+        include_binding=include_binding,
+        include_other=include_other,
+    )
 
 
 def load_public_ms_hits(
@@ -250,101 +218,16 @@ def aggregate_ms_hits_for_iedb_columns(hits: pd.DataFrame) -> pd.DataFrame:
     )[["peptide", "iedb_hit_count", "iedb_alleles"]]
 
 
-#: Exact vital-organ tissue names, taken verbatim from the RNA-side safety
-#: vocabulary so this MS screen can never drift from it: every brain subregion
-#: in :data:`tiers.SAFETY_TISSUE_GROUPS` (plus heart/lung/liver/pancreas) and the
-#: MS-specific spellings in :data:`tiers.VITAL_TISSUE_MS_NAMES` (e.g.
-#: ``"central nervous system (cns)"``).  Any one of these is a vital organ.
-_VITAL_ORGAN_EXACT_NAMES: frozenset[str] = frozenset().union(*SAFETY_TISSUE_GROUPS.values()) | {
-    name.lower() for name in VITAL_TISSUE_MS_NAMES
-}
-
-#: Stems flagging an MS source tissue / cell name as a vital organ
-#: (brain/CNS, heart, lung, liver, pancreas) -- the MS-side counterpart of
-#: :data:`tiers.SAFETY_TISSUE_GROUPS`.  Stems (not whole words) so spelling
-#: variants and inflections are caught: ``hepat`` -> hepatic/hepatocyte,
-#: ``cerebr`` -> cerebral/cerebrum, ``thalam`` -> thalamus/hypothalamus,
-#: ``myocard`` -> myocardium/myocardial, ``pulmonar`` -> pulmonary.  Matched as
-#: plain substrings so compound names match too (``brain`` -> midbrain/
-#: brainstem; ``medulla oblongata`` avoids bare ``medulla``, which also names
-#: the non-vital adrenal/renal medulla).  Brain/CNS gets the widest net because
-#: a missed vital-organ hit (false negative) is worse for a safety screen than
-#: an over-flag.
-_VITAL_ORGAN_SUBSTRINGS: tuple[str, ...] = (
-    # brain / CNS
-    "brain",
-    "cerebr",
-    "cerebell",
-    "central nervous system",
-    "spinal cord",
-    "hippocamp",
-    "amygdala",
-    "thalam",
-    "basal ganglia",
-    "choroid plexus",
-    "medulla oblongata",
-    "white matter",
-    "retina",
-    # heart
-    "heart",
-    "cardiac",
-    "myocard",
-    # lung
-    "lung",
-    "pulmonar",
-    # liver
-    "hepat",
-    # pancreas
-    "pancrea",
-    "islet",
-)
-
-#: Short/ambiguous vital-organ stems matched at a word boundary so they cannot
-#: appear spuriously inside an unrelated tissue: ``\bliver`` does not match
-#: ``deliver``; ``cns``/``pons`` stay whole words.
-_VITAL_ORGAN_WORD_BOUNDED: tuple[str, ...] = ("cns", "liver", "pons")
-
-_VITAL_ORGAN_REGEX = re.compile(
-    "|".join(
-        [
-            *(re.escape(stem) for stem in _VITAL_ORGAN_SUBSTRINGS),
-            *(rf"\b{re.escape(stem)}" for stem in _VITAL_ORGAN_WORD_BOUNDED),
-        ]
-    )
-)
-
-#: Organ qualifiers that make a ``"... cortex"`` non-CNS, and therefore NOT a
-#: vital organ.  ``"renal"`` also covers ``"adrenal"`` (substring), but both are
-#: listed for clarity; ``"ovar"`` covers ovary/ovarian, ``"thym"`` thymic/thymus,
-#: ``"lymph"``/``"nodal"`` lymph-node cortex.  Everything else containing
-#: ``"cortex"`` (cerebral, frontal, temporal, motor, visual, ...) is treated as
-#: brain -- an inclusive bias appropriate for a safety screen.
-_NON_CNS_CORTEX_QUALIFIERS: tuple[str, ...] = (
-    "adrenal",
-    "renal",
-    "kidney",
-    "ovar",
-    "thym",
-    "lymph",
-    "nodal",
-)
-
-
 def _is_vital_organ_tissue(tissue: str) -> bool:
     """Whether an MS source-tissue / cell name denotes a vital organ.
 
-    Vital organs are brain/CNS, heart, lung, liver, and pancreas -- the
-    MS-side counterpart of :data:`tiers.SAFETY_TISSUE_GROUPS`.  Matching is
-    case-insensitive and whitespace-normalized.
+    Delegates to :func:`hitlist.curation.is_vital_organ` (backed by
+    ``hitlist/data/tissue_categories.yaml``, pirl-unc/hitlist#1016) so Hitlist,
+    Tsarina, and Vaxrank share one YAML-driven organ-safety taxonomy.
     """
-    text = " ".join(str(tissue).lower().split())
-    if not text:
-        return False
-    if text in _VITAL_ORGAN_EXACT_NAMES:
-        return True
-    if "cortex" in text and not any(q in text for q in _NON_CNS_CORTEX_QUALIFIERS):
-        return True
-    return _VITAL_ORGAN_REGEX.search(text) is not None
+    from hitlist.curation import is_vital_organ
+
+    return bool(is_vital_organ(tissue))
 
 
 CTA_HEALTHY_TISSUE_MS_COLUMNS: list[str] = [
