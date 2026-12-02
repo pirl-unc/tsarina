@@ -462,21 +462,34 @@ def discover_mutant_ligands(
     host_species: str = "human",
     mhc_species: str | None = None,
     proteome_id: str | None = None,
+    mhc_class: str | None = "I",
+    requested_alleles: Iterable[str] | None = None,
     exclude_healthy: bool | None = None,
+    exclude_isobaric_il: bool | None = None,
     exclude_peptides: str | Iterable[str] = (),
     length_min: int = 8,
     length_max: int = 11,
     endogenous_only: bool = False,
+    evidence_package: str | Path | None = None,
 ) -> pd.DataFrame:
-    """Discover or look up 1-aa mutant MHC ligands via Hitlist 2.49+ (#1014, #1019).
+    """Discover or look up 1-aa mutant MHC ligands via Hitlist 2.66+ (#1014, #1019, #1029, #1038).
 
-    Wraps :func:`hitlist.find_mutant_ligands` with Tsarina's species resolution,
-    accepts either de novo discovery (``mutations=None``) or targeted mutations
-    (``"KRAS G12D"``, ``"KRAS:G12D"``, or :data:`HOTSPOT_MUTATIONS` dicts), and
-    surfaces wild-type counterpart MS stats, CEDAR mutation claims
-    (``is_cedar_mutant``, ``cedar_mutation_raw``), and endogenous vs engineered
-    antigen expression provenance (``n_endogenous_observations``,
-    ``n_engineered_antigen_observations``).
+    Wraps :func:`hitlist.find_mutant_ligands` with Tsarina's species and
+    verified-package resolution, accepts either de novo discovery
+    (``mutations=None``) or targeted mutations (``"KRAS G12D"``,
+    ``"KRAS:G12D"``, or :data:`HOTSPOT_MUTATIONS` dicts), and surfaces:
+
+    - MS-isobaric ``I <-> L`` flag (``is_isobaric_il``; excluded by default in
+      discovery mode, retained and flagged in targeted mode),
+    - wild-type counterpart MS & vital-organ safety stats (``wt_n_rows``,
+      ``wt_n_healthy_observations``, ``wt_n_healthy_vital_organ_observations``,
+      ``wt_ms_vital_organs``, ``wt_alleles``),
+    - CEDAR mutation claims (``is_cedar_mutant``, ``cedar_mutation_raw``),
+    - endogenous vs. engineered antigen expression provenance
+      (``n_endogenous_observations``, ``n_engineered_antigen_observations``),
+    - cross-species NGLY1 vs. chemical deamidation disposition
+      (``deamidation_disposition`` via
+      :func:`hitlist.ms_equivalence.classify_deamidation_disposition`).
 
     Parameters
     ----------
@@ -492,41 +505,74 @@ def discover_mutant_ligands(
         (supports human, mouse, and dog).
     proteome_id
         Optional explicit Hitlist reference ``proteome_id``.
+    mhc_class
+        Optional MHC class pushdown (``"I"``, ``"II"``, or ``None``; default ``"I"``).
+    requested_alleles
+        Optional patient/panel MHC alleles forwarded to Hitlist attribution.
     exclude_healthy
         Exclude peptides observed in healthy tissues. Defaults to Hitlist's
+        policy (``True`` in discovery mode, ``False`` in targeted mode).
+    exclude_isobaric_il
+        Exclude MS-indistinguishable ``I <-> L`` matches. Defaults to Hitlist's
         policy (``True`` in discovery mode, ``False`` in targeted mode).
     exclude_peptides
         Optional peptide sequence(s) to exclude (e.g. known germline variants).
     length_min, length_max
         Inclusive peptide length bounds (default 8-11 for MHC class I).
     endogenous_only
-        When ``True``, keep only ligands with at least one curated endogenous
-        (``n_endogenous_observations > 0``) or primary ex vivo
-        (``n_ex_vivo_observations > 0``) observation, filtering out hits
-        observed solely in engineered/overexpressing cell lines.
+        When ``True``, forwarded to Hitlist to retain only ligands with
+        endogenous or unengineered ex vivo tumor observations.
+    evidence_package
+        Optional verified Hitlist evidence package directory (falls back to
+        ``TSARINA_EVIDENCE_PACKAGE`` / ``HITLIST_EVIDENCE_PACKAGE``).
     """
     from hitlist import find_mutant_ligands
+    from hitlist.ms_equivalence import classify_deamidation_disposition
 
+    from .evidence_store import resolve_evidence_package
     from .species import resolve_species_context
 
     ctx = resolve_species_context(host_species, mhc_species=mhc_species)
     normalized_mutations = _normalize_mutation_tokens(mutations) if mutations is not None else None
+    resolved_package = resolve_evidence_package(evidence_package)
 
     out = find_mutant_ligands(
         mutations=normalized_mutations,
         min_pmids=min_pmids,
         species=ctx.mhc_species,
         proteome_id=proteome_id,
+        mhc_class=mhc_class,
+        requested_alleles=requested_alleles,
         exclude_healthy=exclude_healthy,
+        exclude_isobaric_il=exclude_isobaric_il,
+        endogenous_only=endogenous_only,
         exclude_peptides=exclude_peptides,
         length_min=length_min,
         length_max=length_max,
+        package=resolved_package,
     )
 
-    if endogenous_only and not out.empty:
-        n_endog = pd.to_numeric(out.get("n_endogenous_observations", 0), errors="coerce").fillna(0)
-        n_ex_vivo = pd.to_numeric(out.get("n_ex_vivo_observations", 0), errors="coerce").fillna(0)
-        out = out.loc[(n_endog > 0) | (n_ex_vivo > 0)].reset_index(drop=True)
+    if (
+        not out.empty
+        and "deamidation_disposition" not in out.columns
+        and "wt_peptide" in out.columns
+    ):
+        out = out.copy()
+        cls_label = str(mhc_class or "")
+        out["deamidation_disposition"] = [
+            str(
+                classify_deamidation_disposition(
+                    str(row.peptide),
+                    mhc_class=cls_label,
+                    c_flank=str(getattr(row, "c_flank", "") or ""),
+                    wt_peptide=str(getattr(row, "wt_peptide", "") or ""),
+                )["deamidation_disposition"]
+            )
+            for row in out.itertuples(index=False)
+        ]
+    elif out.empty and "deamidation_disposition" not in out.columns:
+        out = out.copy()
+        out["deamidation_disposition"] = pd.Series(dtype=str)
 
     out.attrs["species_context"] = ctx.to_provenance()
     return out
@@ -622,10 +668,9 @@ def mutant_iedb_overlap(
         )
         summary = summarize_ms_attribution(attributed, group_cols=("peptide",))
         mdf = mdf.merge(summary, on="peptide", how="left")
-        cedar_summary = _cedar_mutation_summary(hits)
-        if cedar_summary is not None:
-            mdf = mdf.merge(cedar_summary, on="peptide", how="left")
+        if "is_cedar_mutant" in mdf.columns:
             mdf["is_cedar_mutant"] = mdf["is_cedar_mutant"].fillna(False).astype(bool)
+        if "cedar_mutation_raw" in mdf.columns:
             mdf["cedar_mutation_raw"] = mdf["cedar_mutation_raw"].fillna("").astype(str)
         mdf["iedb_hit_count"] = (
             pd.to_numeric(mdf["ms_hit_count"], errors="coerce").fillna(0).astype(int)

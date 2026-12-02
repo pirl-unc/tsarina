@@ -604,59 +604,37 @@ def handle(args: argparse.Namespace) -> None:
 
             ensure_index_built()
 
-            if args.include_binding_assays:
-                # hitlist 1.10.0+ exposes load_all_evidence() — UNION of MS
-                # observations + binding-assay rows, tagged with evidence_kind.
-                from hitlist.observations import load_all_evidence
+            if args.include_binding_assays or include_other:
+                # hitlist 2.66+ exposes load_all_evidence(..., modalities=...,
+                # attach_genes=True) across explicit per-assay modalities.
+                from hitlist import load_all_evidence
 
+                modalities: list[str] = ["mhc_elution"]
+                if args.include_binding_assays:
+                    modalities.append("mhc_binding")
+                if include_other:
+                    modalities.append("other_mhc")
                 hits = load_all_evidence(
                     gene_name=gene,
                     mhc_class=args.mhc_class,
                     species=mhc_species,
                     length_min=length_min,
                     length_max=length_max,
+                    modalities=tuple(modalities),
+                    attach_genes=True,
                 )
             else:
-                from hitlist.observations import load_observations
+                from hitlist import load_mhc_elution
 
-                hits = load_observations(
+                hits = load_mhc_elution(
                     gene_name=gene,
                     mhc_class=args.mhc_class,
                     species=mhc_species,
                     length_min=length_min,
                     length_max=length_max,
+                    attach_genes=True,
                 )
-            if include_other:
-                import pandas as pd
-                from hitlist.observations import load_other_assays
-
-                other = load_other_assays(
-                    gene_name=gene,
-                    mhc_class=args.mhc_class,
-                    species=mhc_species,
-                    length_min=length_min,
-                    length_max=length_max,
-                )
-                if not other.empty:
-                    other = other.copy()
-                    if "evidence_kind" not in other.columns:
-                        other["evidence_kind"] = "other"
-                    if "evidence_kind" not in hits.columns and not hits.empty:
-                        hits = hits.copy()
-                        hits["evidence_kind"] = "ms"
-                    hits = pd.concat([hits, other], ignore_index=True)
-            # hitlist 1.30.46 split gene_names / gene_ids / protein_ids out of
-            # observations.parquet (#238) — they're now derived on demand from
-            # the peptide_mappings sidecar.  No-projection loads don't get them
-            # back automatically, so re-attach here using hitlist's own
-            # aggregator so downstream gene_ident_cols logic keeps working on
-            # both pre- and post-1.30.46 parquets.
-            #
-            # Test note: any test that mocks ``hitlist.observations.load_observations``
-            # (or ``load_all_evidence``) with a non-empty frame lacking
-            # ``gene_names`` must also mock ``hitlist.mappings.load_peptide_mappings``
-            # — otherwise the real loader raises ``FileNotFoundError`` against
-            # a CI environment without a built sidecar.
+            # Defensive fallback when a mocked loader returns rows without gene_names.
             if not hits.empty and "gene_names" not in hits.columns:
                 from hitlist.mappings import (
                     annotate_observations_with_genes,

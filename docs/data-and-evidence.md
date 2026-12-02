@@ -154,17 +154,19 @@ needs the sources to fingerprint — so it is used as found.
 
 ### Verified Hitlist 2.x packages
 
-Hitlist 2.49+ reads hash-verified evidence packages directly through
-`hitlist.observations.load_observations(..., package=...)` (covering both
-standalone MHC packages written by `write_mhc_evidence_package()` and full
-multi-modality packages). Pass a verified package path via
-`--evidence-package <dir>` on `tsarina hits`, `tsarina personalize`, or
-`tsarina panel`, via `evidence_package=...` in the Python API
+Hitlist 2.66+ reads hash-verified evidence packages directly through
+`hitlist.verify_package()` and `hitlist.load_mhc_elution(..., package=...)` /
+`hitlist.load_all_evidence(..., modalities=..., attach_genes=True, package=...)`
+(covering both standalone MHC packages written by `write_mhc_evidence_package()`
+and full multi-modality packages). Pass a verified package path via
+`--evidence-package <dir>` on `tsarina hits`, `tsarina personalize`, `tsarina panel`,
+or `tsarina catalog mutations`, via `evidence_package=...` in the Python API
 (`load_ms_evidence`, `load_public_ms_hits`, `cta_healthy_tissue_ms_hits`,
-`CTA_detailed_evidence`, `personalized_targets`), or via
-`TSARINA_EVIDENCE_PACKAGE` / `HITLIST_EVIDENCE_PACKAGE`. Hitlist verifies the
-complete package manifest before serving native Parquet rows, pins gene-mapping
-lookups to the package, and records the package manifest SHA256 in `df.attrs`.
+`CTA_detailed_evidence`, `personalized_targets`, `discover_mutant_ligands`), or
+via `TSARINA_EVIDENCE_PACKAGE` / `HITLIST_EVIDENCE_PACKAGE`. Hitlist verifies
+the complete package manifest before serving native Parquet rows, pins
+gene-mapping lookups to the package, and records the package manifest SHA256 in
+`df.attrs`.
 
 The bundled `tsarina/data/gene-ms-safety-evidence.csv` overlay and its
 `gene-ms-safety-evidence.meta.json` provenance sidecar can be regenerated from

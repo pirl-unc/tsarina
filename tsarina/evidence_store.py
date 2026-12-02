@@ -12,23 +12,23 @@
 
 """Verified Hitlist evidence package adapter for Tsarina MS queries.
 
-Delegates manifest verification and native Parquet reads directly to Hitlist
-2.49+'s unified ``load_observations(..., package=...)`` / ``load_binding`` /
-``load_other_assays`` loaders (pirl-unc/hitlist#1013), eliminating local
-column-renaming and row-group re-hydration shims.
+Delegates manifest verification, provenance inspection, gene attachment, and
+modality-filtered native Parquet reads directly to Hitlist 2.66+'s public
+``verify_package()``, ``clear_package_cache()``, ``load_mhc_elution()``, and
+``load_all_evidence(..., modalities=..., attach_genes=...)`` APIs
+(pirl-unc/hitlist#1013, #1030, #1035).
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from functools import lru_cache
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pandas as pd
-import pyarrow.parquet as pq
 
 if TYPE_CHECKING:
     from hitlist.evidence_store import EvidenceStore
@@ -38,6 +38,12 @@ EVIDENCE_PACKAGE_ENV_VARS: tuple[str, ...] = (
     "TSARINA_EVIDENCE_PACKAGE",
     "HITLIST_EVIDENCE_PACKAGE",
 )
+
+_EVIDENCE_TYPE_BY_KIND: dict[str, str] = {
+    "ms": "mhc_positive_ms",
+    "binding": "mhc_binding",
+    "other": "mhc_other",
+}
 
 
 def resolve_evidence_package(package_path: str | Path | None = None) -> Path | None:
@@ -51,53 +57,37 @@ def resolve_evidence_package(package_path: str | Path | None = None) -> Path | N
     return None
 
 
-class _VerifiedNativePackage:
-    """Lightweight handle returned by :func:`open_evidence_store` for standalone MHC packages."""
-
-    def __init__(self, directory: Path, manifest: dict):
-        self.directory = directory
-        self.manifest = manifest
-        native_dir = directory / "native"
-        self.bindings: dict[str, Path] = {}
-        if (native_dir / "observations.parquet").exists():
-            self.bindings["mhc_positive_ms"] = native_dir / "observations.parquet"
-        if (native_dir / "binding.parquet").exists():
-            self.bindings["mhc_binding"] = native_dir / "binding.parquet"
-        if (native_dir / "other_assays.parquet").exists():
-            self.bindings["mhc_other"] = native_dir / "other_assays.parquet"
-
-    def _manifest_hash(self) -> str:
-        return hashlib.sha256((self.directory / "manifest.json").read_bytes()).hexdigest()
-
-    def count(self, evidence_type: str) -> int:
-        path = self.bindings[evidence_type]
-        return int(pq.ParquetFile(path).metadata.num_rows)
-
-
 @lru_cache(maxsize=4)
 def _open_verified_store(path_str: str, mtime_ns: int, size: int):
+    from hitlist import verify_package
     from hitlist.evidence_store import EvidenceStore
-    from hitlist.mhc_evidence import verify_mhc_evidence_package
 
     directory = Path(path_str)
     envelope = json.loads((directory / "manifest.json").read_text())
-    if envelope.get("schema_version") in (1, 2) and "native_field_disposition" in envelope:
-        manifest = verify_mhc_evidence_package(directory)
-        return _VerifiedNativePackage(directory, manifest)
-    if envelope.get("schema_version") == 2 and "cohort_manifest_sha256" in envelope:
-        from hitlist.context_evidence import verify_context_evidence_package
-
-        manifest = verify_context_evidence_package(directory)
-        return _VerifiedNativePackage(directory, manifest)
+    if envelope.get("schema_version") in (1, 2) and (
+        "native_field_disposition" in envelope or "cohort_manifest_sha256" in envelope
+    ):
+        meta = verify_package(directory)
+        modality_rows = dict(meta.get("modality_rows") or {})
+        return SimpleNamespace(
+            directory=directory,
+            manifest=envelope,
+            modality_rows=modality_rows,
+            bindings={
+                ev_type: modality_rows[kind]
+                for kind, ev_type in _EVIDENCE_TYPE_BY_KIND.items()
+                if kind in modality_rows
+            },
+        )
     return EvidenceStore.open(path_str)
 
 
 def clear_evidence_store_cache() -> None:
     """Clear verified package caches in Tsarina and Hitlist (primarily for tests)."""
-    from hitlist.observations import _verified_package
+    from hitlist.observations import clear_package_cache
 
     _open_verified_store.cache_clear()
-    _verified_package.cache_clear()
+    clear_package_cache()
 
 
 def open_evidence_store(package_path: str | Path) -> EvidenceStore:
@@ -122,22 +112,27 @@ def evidence_store_provenance(package_path: str | Path) -> dict:
     import hitlist
     import mhcgnomes
 
-    store = open_evidence_store(package_path)
-    manifest_sha256 = store._manifest_hash()
+    resolved = Path(package_path).expanduser().resolve()
+    meta = hitlist.verify_package(resolved)
+    modality_rows = dict(meta.get("modality_rows") or {})
     info: dict = {
         "evidence_backend": "hitlist_evidence_store",
-        "evidence_package_path": str(store.directory),
-        "evidence_package_manifest_sha256": manifest_sha256,
-        "evidence_package_schema_version": store.manifest.get("schema_version"),
-        "evidence_package_catalog_schema_version": store.manifest.get("catalog_schema_version"),
-        "evidence_package_hitlist_version": store.manifest.get("hitlist_version"),
+        "evidence_package_path": str(meta["evidence_package_path"]),
+        "evidence_package_manifest_sha256": str(meta["evidence_package_manifest_sha256"]),
+        "evidence_package_schema_version": meta.get("evidence_package_schema_version"),
+        "evidence_package_catalog_schema_version": meta.get(
+            "evidence_package_catalog_schema_version"
+        ),
+        "evidence_package_hitlist_version": meta.get("hitlist_version"),
         "hitlist_version": hitlist.__version__,
         "mhcgnomes_version": mhcgnomes.__version__,
     }
-    if "mhc_positive_ms" in store.bindings:
-        info["mhc_positive_ms_rows"] = int(store.count("mhc_positive_ms"))
-    if "mhc_binding" in store.bindings:
-        info["mhc_binding_rows"] = int(store.count("mhc_binding"))
+    if "ms" in modality_rows:
+        info["mhc_positive_ms_rows"] = int(modality_rows["ms"])
+    if "binding" in modality_rows:
+        info["mhc_binding_rows"] = int(modality_rows["binding"])
+    if "other" in modality_rows:
+        info["mhc_other_rows"] = int(modality_rows["other"])
     return info
 
 
@@ -158,17 +153,17 @@ def load_evidence_store_ms_hits(
 ) -> pd.DataFrame:
     """Query MHC MS evidence from a verified Hitlist 2.x package.
 
-    Delegates verification, gene-mapping pushdown, and native Parquet reads
-    directly to :func:`hitlist.observations.load_observations` (and
-    :func:`hitlist.observations.load_binding` /
-    :func:`hitlist.observations.load_other_assays` when requested) using
-    Hitlist 2.49+'s unified ``package=`` parameter (#1013).
+    Delegates verification, gene attachment, modality selection, and native
+    Parquet reads directly to :func:`hitlist.load_mhc_elution` /
+    :func:`hitlist.load_all_evidence` using Hitlist 2.66+'s ``package=``,
+    ``modalities=``, and ``attach_genes=`` parameters (#1013, #1030, #1035).
     """
-    from hitlist.observations import load_binding, load_observations, load_other_assays
+    from hitlist import load_all_evidence, load_mhc_elution
 
     resolved = Path(package_path).expanduser().resolve()
     provenance = evidence_store_provenance(resolved)
 
+    attach_genes = bool(gene_name is not None and (columns is None or "gene_names" in columns))
     load_kwargs: dict = {
         "mhc_class": mhc_class,
         "species": mhc_species,
@@ -177,6 +172,7 @@ def load_evidence_store_ms_hits(
         "length_max": length_max,
         "exclude_non_peptide_ligand": exclude_non_peptide_ligand,
         "columns": columns,
+        "attach_genes": attach_genes,
         "package": resolved,
     }
     if peptides is not None:
@@ -187,63 +183,32 @@ def load_evidence_store_ms_hits(
             return empty
         load_kwargs["peptide"] = peptide_list
 
-    parts: list[pd.DataFrame] = []
-    ms_df = load_observations(**load_kwargs)
-    if not ms_df.empty:
-        ms_df = ms_df.copy()
-        if columns is None or "evidence_type" in columns:
-            ms_df["evidence_type"] = "mhc_positive_ms"
-        if columns is None or "evidence_kind" in columns:
-            ms_df["evidence_kind"] = "ms"
-        parts.append(ms_df)
+    if include_binding or include_other:
+        modalities: list[str] = ["mhc_elution"]
+        if include_binding:
+            modalities.append("mhc_binding")
+        if include_other:
+            modalities.append("other_mhc")
+        df = load_all_evidence(**load_kwargs, modalities=tuple(modalities))
+    else:
+        df = load_mhc_elution(**load_kwargs)
+        if not df.empty and (columns is None or "evidence_kind" in columns):
+            df = df.copy()
+            df["evidence_kind"] = "ms"
 
-    native_dir = resolved / "native"
-    if include_binding and (native_dir / "binding.parquet").exists():
-        bind_df = load_binding(**load_kwargs)
-        if not bind_df.empty:
-            bind_df = bind_df.copy()
-            if columns is None or "evidence_type" in columns:
-                bind_df["evidence_type"] = "mhc_binding"
-            if columns is None or "evidence_kind" in columns:
-                bind_df["evidence_kind"] = "binding"
-            parts.append(bind_df)
-
-    if include_other and (native_dir / "other_assays.parquet").exists():
-        other_df = load_other_assays(**load_kwargs)
-        if not other_df.empty:
-            other_df = other_df.copy()
-            if columns is None or "evidence_type" in columns:
-                other_df["evidence_type"] = "mhc_other"
-            if columns is None or "evidence_kind" in columns:
-                other_df["evidence_kind"] = "other"
-            parts.append(other_df)
-
-    if not parts:
+    if df.empty:
         empty = pd.DataFrame(columns=columns or [])
         empty.attrs.update(provenance)
         return empty
 
-    df = pd.concat(parts, ignore_index=True) if len(parts) > 1 else parts[0].reset_index(drop=True)
+    if "evidence_kind" in df.columns and (columns is None or "evidence_type" in columns):
+        df = df.copy()
+        df["evidence_type"] = (
+            df["evidence_kind"].map(_EVIDENCE_TYPE_BY_KIND).fillna(df["evidence_kind"])
+        )
 
     if drop_binding_assays and not include_binding and "is_binding_assay" in df.columns:
         df = df[~df["is_binding_assay"].fillna(False).astype(bool)].reset_index(drop=True)
-
-    if (
-        gene_name is not None
-        and not df.empty
-        and "gene_names" not in df.columns
-        and (columns is None or "gene_names" in columns)
-        and (native_dir / "peptide_mappings.parquet").exists()
-    ):
-        from hitlist.dataset import dataset_snapshot
-        from hitlist.mappings import annotate_observations_with_genes, load_peptide_mappings
-
-        with dataset_snapshot(directory=native_dir):
-            mappings = load_peptide_mappings(
-                peptide=df["peptide"].dropna().astype(str).unique().tolist(),
-                columns=["peptide", "gene_name", "gene_id", "protein_id"],
-            )
-        df = annotate_observations_with_genes(df, mappings)
 
     if columns is not None:
         available = [c for c in columns if c in df.columns]

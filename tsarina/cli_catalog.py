@@ -122,7 +122,8 @@ def collect_status() -> dict[str, object]:
     )
 
     # Hitlist index & registrations (strictly read-only)
-    from hitlist.observations import observations_cache_is_current, observations_path
+    from hitlist import mhc_bundle_is_current
+    from hitlist.observations import observations_path
 
     ddir = data_dir()
     obs_path = observations_path()
@@ -133,7 +134,7 @@ def collect_status() -> dict[str, object]:
             obs_meta = json.loads(meta_path.read_text())
         except Exception:
             obs_meta = {}
-    obs_current = observations_cache_is_current() if obs_path.exists() else None
+    obs_current = mhc_bundle_is_current() if obs_path.exists() else None
 
     registered: dict[str, str] = {}
     registered_symlinks: dict[str, str] = {}
@@ -656,14 +657,19 @@ def _catalog_mutations(args: argparse.Namespace) -> None:
 
         include_healthy = bool(getattr(args, "include_healthy", False))
         exclude_healthy = False if include_healthy else (True if discover else None)
+        alleles_arg = getattr(args, "allele", None) or None
         df = discover_mutant_ligands(
             mutations=requested_mutations if requested_mutations else None,
             min_pmids=int(getattr(args, "min_pmids", 2)),
             host_species=getattr(args, "species", "human"),
+            mhc_class=getattr(args, "mhc_class", "I"),
+            requested_alleles=alleles_arg,
             exclude_healthy=exclude_healthy,
+            exclude_isobaric_il=getattr(args, "exclude_isobaric_il", None),
             length_min=int(getattr(args, "length_min", 8)),
             length_max=int(getattr(args, "length_max", 11)),
             endogenous_only=bool(getattr(args, "endogenous_only", False)),
+            evidence_package=getattr(args, "evidence_package", None),
         )
         total_rows = len(df)
         top = getattr(args, "top", 50)
@@ -683,23 +689,28 @@ def _catalog_mutations(args: argparse.Namespace) -> None:
             print("No matching mutant MHC ligands found.")
             return
 
-        rows = [
-            [
-                str(r.peptide),
-                str(r.gene),
-                str(r.mutation),
-                str(r.wt_peptide),
-                str(int(r.n_pmids)),
-                str(int(r.n_ex_vivo_observations)),
-                str(int(r.n_endogenous_observations)),
-                str(int(r.n_engineered_antigen_observations)),
-                str(int(r.n_healthy_observations)),
-                str(int(r.wt_n_healthy_observations)),
-                "yes" if bool(r.is_cedar_mutant) else "",
-                str(r.alleles or ""),
-            ]
-            for r in df.itertuples(index=False)
-        ]
+        rows = []
+        for r in df.itertuples(index=False):
+            deam = str(getattr(r, "deamidation_disposition", "") or "")
+            deam_short = "" if deam in {"", "not_applicable"} else deam
+            rows.append(
+                [
+                    str(r.peptide),
+                    str(r.gene),
+                    str(r.mutation),
+                    str(r.wt_peptide),
+                    str(int(r.n_pmids)),
+                    str(int(r.n_ex_vivo_observations)),
+                    str(int(r.n_endogenous_observations)),
+                    str(int(r.n_engineered_antigen_observations)),
+                    str(int(r.n_healthy_observations)),
+                    str(int(getattr(r, "wt_n_healthy_vital_organ_observations", 0))),
+                    "yes" if bool(getattr(r, "is_isobaric_il", False)) else "",
+                    deam_short,
+                    "yes" if bool(r.is_cedar_mutant) else "",
+                    str(r.alleles or ""),
+                ]
+            )
         print(
             _plain_table(
                 [
@@ -712,7 +723,9 @@ def _catalog_mutations(args: argparse.Namespace) -> None:
                     "endog",
                     "eng",
                     "healthy",
-                    "wt_hlthy",
+                    "wt_vital",
+                    "il_iso",
+                    "deam",
                     "cedar",
                     "alleles",
                 ],
@@ -1055,14 +1068,39 @@ def build_catalog_parser(sub: argparse._SubParsersAction) -> argparse.ArgumentPa
         help="Host species for MS mutant lookup (human, mouse, dog; default human)",
     )
     p_muts.add_argument(
+        "--class",
+        dest="mhc_class",
+        default="I",
+        help="MHC class filter for MS mutant lookup (I, II, or empty for all; default I)",
+    )
+    p_muts.add_argument(
+        "--allele",
+        "--hla",
+        dest="allele",
+        action="append",
+        default=None,
+        help="Requested MHC allele for restriction attribution (repeatable)",
+    )
+    p_muts.add_argument(
         "--include-healthy",
         action="store_true",
         help="Retain mutant ligands also observed in healthy tissues",
     )
     p_muts.add_argument(
+        "--exclude-isobaric-il",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Exclude MS-indistinguishable I<->L matches (default: true in --discover, false in --mutation)",
+    )
+    p_muts.add_argument(
         "--endogenous-only",
         action="store_true",
-        help="Keep only ligands with endogenous or ex vivo tumor MS observations",
+        help="Keep only ligands with endogenous or unengineered ex vivo tumor MS observations",
+    )
+    p_muts.add_argument(
+        "--evidence-package",
+        default=None,
+        help="Verified Hitlist evidence package directory (defaults to HITLIST_EVIDENCE_PACKAGE)",
     )
     p_muts.add_argument(
         "--length-min",

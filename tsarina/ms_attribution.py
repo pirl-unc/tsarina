@@ -13,11 +13,12 @@
 """Reusable restriction-aware MS evidence attribution across target families (#216).
 
 Delegates tiering, MHC token parsing, positive-MS admission, canonical organ
-classification, and antigen-expression provenance directly to Hitlist 2.49+'s
-:func:`hitlist.aggregate.attribute_peptides` and
-:func:`hitlist.aggregate.summarize_peptide_attribution` (pirl-unc/hitlist#1015,
-#1016, #1019), adding Tsarina's multi-axis :class:`tsarina.species.SpeciesContext`
-provenance and backward-compatible summary column aliases.
+classification, CEDAR mutation claims, species axes, and antigen-expression
+provenance directly to Hitlist 2.66+'s :func:`hitlist.aggregate.attribute_peptides`
+and :func:`hitlist.aggregate.summarize_peptide_attribution`
+(pirl-unc/hitlist#1015, #1016, #1019, #1031), adding Tsarina's multi-axis
+:class:`tsarina.species.SpeciesContext` provenance and backward-compatible
+summary column aliases.
 """
 
 from __future__ import annotations
@@ -58,30 +59,21 @@ __all__ = [
 ]
 
 
-def _fill_species_column(
+def _ensure_species_column(
     out: pd.DataFrame,
-    observations: pd.DataFrame | None,
     col: str,
     default: str,
+    *,
+    source_col: str | None = None,
 ) -> None:
     if col in out.columns:
         series = out[col].fillna("").astype(str).str.strip()
         out[col] = series.where(series != "", default)
         return
-    if observations is not None and not observations.empty and col in observations.columns:
-        # Preserve observation-level species values when supplied by callers.
-        obs_by_pep: dict[str, str] = {}
-        if "peptide" in observations.columns:
-            for pep, val in zip(observations["peptide"], observations[col]):
-                p = str(pep or "").strip()
-                v = str(val or "").strip()
-                if p and v and p not in obs_by_pep:
-                    obs_by_pep[p] = v
-        if obs_by_pep and "peptide" in out.columns:
-            matched = out["ms_evidence_status"].eq("matched")
-            mapped = out["peptide"].astype(str).map(obs_by_pep).fillna(default)
-            out[col] = mapped.where(matched, default)
-            return
+    if source_col and source_col in out.columns:
+        series = out[source_col].fillna("").astype(str).str.strip()
+        out[col] = series.where(series != "", default)
+        return
     out[col] = default
 
 
@@ -102,9 +94,10 @@ def attribute_ms_evidence(
     """Attribute positive MS observations to candidate targets with explicit MHC tiers (#216).
 
     Delegates core exact-peptide matching, positive-MS admission, MHC tiering,
-    organ/vital-organ tagging, and antigen-expression provenance to
-    :func:`hitlist.aggregate.attribute_peptides` while preserving Tsarina's
-    :class:`~tsarina.species.SpeciesContext` columns and ``df.attrs`` contract.
+    organ/vital-organ tagging, CEDAR mutation claims, and antigen-expression
+    provenance to :func:`hitlist.aggregate.attribute_peptides` while preserving
+    Tsarina's :class:`~tsarina.species.SpeciesContext` columns and ``df.attrs``
+    contract.
     """
     ctx = species_context or resolve_species_context(
         host_species,
@@ -128,9 +121,14 @@ def attribute_ms_evidence(
         dataset_version=dataset_version,
     )
 
-    _fill_species_column(out, observations, "host_species", ctx.host_species)
-    _fill_species_column(out, observations, "antigen_source_species", ctx.antigen_source_species)
-    _fill_species_column(out, observations, "mhc_species", ctx.mhc_species)
+    _ensure_species_column(out, "host_species", ctx.host_species, source_col="host_organism")
+    _ensure_species_column(
+        out,
+        "antigen_source_species",
+        ctx.antigen_source_species,
+        source_col="source_species",
+    )
+    _ensure_species_column(out, "mhc_species", ctx.mhc_species)
 
     out.attrs["species_context"] = ctx.to_provenance()
     return out
@@ -143,26 +141,14 @@ def summarize_ms_attribution(
 ) -> pd.DataFrame:
     """Summarize observation-level attributed MS evidence to one row per target key (#216).
 
-    Delegates to :func:`hitlist.aggregate.summarize_peptide_attribution` and
-    retains Tsarina's legacy column names (``ms_hit_count``,
-    ``ms_exact_mhc_hits``, ``ms_donor_set_hits``, ``ms_any_mhc_hits``,
-    ``ms_allele_count``) alongside Hitlist 2.49+'s unit-suffixed observation,
-    endogenous/engineered antigen, monoallelic, and vital-organ columns.
+    Delegates directly to :func:`hitlist.aggregate.summarize_peptide_attribution`
+    (which guards optional organ columns and summarizes CEDAR mutation claims
+    and vital-organ counts natively as of Hitlist 2.58+, #1031) and retains
+    Tsarina's legacy column aliases (``ms_hit_count``, ``ms_exact_mhc_hits``,
+    ``ms_donor_set_hits``, ``ms_any_mhc_hits``, ``ms_allele_count``).
     """
-    frame = attributed
-    if not frame.empty and (
-        "is_vital_organ" not in frame.columns or "canonical_organ" not in frame.columns
-    ):
-        frame = frame.copy()
-        if "is_vital_organ" not in frame.columns:
-            frame["is_vital_organ"] = False
-        if "canonical_organ" not in frame.columns:
-            frame["canonical_organ"] = "unspecified"
+    summary = summarize_peptide_attribution(attributed, group_cols=group_cols)
 
-    summary = summarize_peptide_attribution(frame, group_cols=group_cols)
-
-    # Preserve Tsarina's historical column names alongside Hitlist 2.49's
-    # unit-suffixed observation counts.
     summary["ms_hit_count"] = summary["n_ms_observations"].astype(int)
     summary["ms_exact_mhc_hits"] = summary["n_exact_mhc_observations"].astype(int)
     summary["ms_donor_set_hits"] = summary["n_donor_set_observations"].astype(int)

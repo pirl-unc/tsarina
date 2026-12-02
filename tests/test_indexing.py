@@ -44,8 +44,8 @@ def test_live_ms_gate_recovers_ms_from_both_legacy_partitions():
     )
     with (
         patch("tsarina.indexing.ensure_index_built"),
-        patch("hitlist.observations.load_observations", return_value=ms) as primary,
-        patch("hitlist.observations.load_binding", return_value=binding) as secondary,
+        patch("hitlist.load_mhc_elution", return_value=ms) as primary,
+        patch("hitlist.load_mhc_binding", return_value=binding) as secondary,
     ):
         hits = load_ms_evidence(
             peptides={"ACDEFGHIK", "KRFSLDFNL", "AAAAAAAAA"},
@@ -83,7 +83,7 @@ def test_ensure_index_built_delegates_freshness_to_hitlist(tmp_path: Path, capsy
         obs_path_p,
         map_path_p,
         patch("tsarina.indexing._sources_registered", return_value=True),
-        patch("hitlist.builder.build_observations") as build,
+        patch("hitlist.build_mhc_bundle") as build,
     ):
         assert ensure_index_built() == observations
     build.assert_called_once_with(force=False)
@@ -103,7 +103,7 @@ def test_ensure_index_built_can_report_a_current_index(tmp_path: Path, capsys):
         map_path_p,
         patch("tsarina.indexing._sources_registered", return_value=True),
         patch(
-            "hitlist.builder.build_observations",
+            "hitlist.build_mhc_bundle",
             side_effect=lambda force=False: print("Observations already built (40 rows)"),
         ),
     ):
@@ -128,7 +128,7 @@ def test_ensure_index_built_reports_a_stale_rebuild(tmp_path: Path, capsys):
         obs_path_p,
         map_path_p,
         patch("tsarina.indexing._sources_registered", return_value=True),
-        patch("hitlist.builder.build_observations", side_effect=_rebuild),
+        patch("hitlist.build_mhc_bundle", side_effect=_rebuild),
     ):
         ensure_index_built()
     captured = capsys.readouterr()
@@ -146,7 +146,7 @@ def test_ensure_index_built_keeps_hitlist_output_off_stdout(tmp_path: Path, caps
         obs_path_p,
         map_path_p,
         patch(
-            "hitlist.builder.build_observations",
+            "hitlist.build_mhc_bundle",
             side_effect=lambda force=False: print("scanning IEDB rows..."),
         ),
     ):
@@ -163,7 +163,7 @@ def test_ensure_index_built_triggers_build_when_missing(tmp_path: Path, capsys):
         is_built_p,
         obs_path_p,
         map_path_p,
-        patch("hitlist.builder.build_observations") as build,
+        patch("hitlist.build_mhc_bundle") as build,
     ):
         ensure_index_built()
     build.assert_called_once_with(force=False)
@@ -179,7 +179,7 @@ def test_ensure_index_built_missing_index_does_not_need_registered_sources(tmp_p
         obs_path_p,
         map_path_p,
         patch("tsarina.indexing._sources_registered") as registered,
-        patch("hitlist.builder.build_observations") as build,
+        patch("hitlist.build_mhc_bundle") as build,
     ):
         ensure_index_built(verbose=False)
     build.assert_called_once_with(force=False)
@@ -194,7 +194,7 @@ def test_ensure_index_built_force_triggers_rebuild(tmp_path: Path):
         is_built_p,
         obs_path_p,
         map_path_p,
-        patch("hitlist.builder.build_observations") as build,
+        patch("hitlist.build_mhc_bundle") as build,
     ):
         ensure_index_built(force=True, verbose=False)
     build.assert_called_once_with(force=True)
@@ -215,7 +215,7 @@ def test_ensure_index_built_uses_prebuilt_index_without_registered_sources(tmp_p
         map_path_p,
         # tsarina.datasources binds get_path at import time.
         patch("tsarina.datasources.get_path", side_effect=KeyError("iedb")),
-        patch("hitlist.builder.build_observations") as build,
+        patch("hitlist.build_mhc_bundle") as build,
     ):
         assert ensure_index_built() == observations
     build.assert_not_called()
@@ -257,7 +257,7 @@ def test_load_ms_evidence_pushes_peptide_filter_to_loader():
     )
     with (
         patch("tsarina.indexing.ensure_index_built") as ensure,
-        patch("hitlist.observations.load_observations", side_effect=_fake_loader(fake)) as loader,
+        patch("hitlist.load_mhc_elution", side_effect=_fake_loader(fake)) as loader,
     ):
         out = load_ms_evidence(peptides={"AAA", "CCC"})
     ensure.assert_called_once_with()
@@ -280,7 +280,7 @@ def test_load_ms_evidence_can_skip_binding_assay_drop():
     )
     with (
         patch("tsarina.indexing.ensure_index_built"),
-        patch("hitlist.observations.load_observations", side_effect=_fake_loader(fake)),
+        patch("hitlist.load_mhc_elution", side_effect=_fake_loader(fake)),
     ):
         out = load_ms_evidence(peptides={"AAA"}, drop_binding_assays=False)
     assert len(out) == 1
@@ -296,7 +296,7 @@ def test_load_ms_evidence_validates_the_index_for_a_gene_filter():
     )
     with (
         patch("tsarina.indexing.ensure_index_built") as ensure,
-        patch("hitlist.observations.load_observations", side_effect=_fake_loader(fake)),
+        patch("hitlist.load_mhc_elution", side_effect=_fake_loader(fake)),
     ):
         out = load_ms_evidence(gene_name="MAGEA4", mhc_class="II")
     ensure.assert_called_once_with()
@@ -314,7 +314,7 @@ def test_load_ms_evidence_can_opt_out_of_validation():
     )
     with (
         patch("tsarina.indexing.ensure_index_built") as ensure,
-        patch("hitlist.observations.load_observations", side_effect=_fake_loader(fake)),
+        patch("hitlist.load_mhc_elution", side_effect=_fake_loader(fake)),
     ):
         out = load_ms_evidence(peptides={"AAA"}, auto_build=False)
     ensure.assert_not_called()

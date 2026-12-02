@@ -145,7 +145,7 @@ def ms_evidence_for_peptides(
         peptide, position) it was generated from -- a window can come from
         more than one peptide if two sequences share a sub-region.
     """
-    from hitlist.observations import load_observations
+    from hitlist import load_mhc_elution
 
     windows: set[str] = set()
     window_source: dict[str, list[tuple[str, str, int, int]]] = {}
@@ -162,7 +162,7 @@ def ms_evidence_for_peptides(
     if not windows:
         return pd.DataFrame(), {}
 
-    hits = load_observations(
+    hits = load_mhc_elution(
         peptide=sorted(windows),
         columns=[
             "peptide",

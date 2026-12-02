@@ -183,6 +183,9 @@ def test_catalog_mutations_discover_and_targeted_cli(monkeypatch, capsys):
                 "n_engineered_antigen_observations": 0,
                 "n_healthy_observations": 0,
                 "wt_n_healthy_observations": 2,
+                "wt_n_vital_organ_observations": 1,
+                "is_isobaric_il": False,
+                "deamidation_disposition": "not_applicable",
                 "is_cedar_mutant": True,
                 "alleles": "HLA-A*11:01",
             }
@@ -191,6 +194,7 @@ def test_catalog_mutations_discover_and_targeted_cli(monkeypatch, capsys):
     seen = {}
 
     def _fake_discover(**kwargs):
+        seen.clear()
         seen.update(kwargs)
         return sample.copy()
 
@@ -198,14 +202,35 @@ def test_catalog_mutations_discover_and_targeted_cli(monkeypatch, capsys):
 
     monkeypatch.setattr(
         "sys.argv",
-        ["tsarina", "catalog", "mutations", "--mutation", "KRAS G12D", "--endogenous-only"],
+        [
+            "tsarina",
+            "catalog",
+            "mutations",
+            "--mutation",
+            "KRAS G12D",
+            "--class",
+            "I",
+            "--allele",
+            "HLA-A*11:01",
+            "--no-exclude-isobaric-il",
+            "--endogenous-only",
+            "--evidence-package",
+            "/tmp/pkg",
+        ],
     )
     main()
     out = capsys.readouterr().out
     assert "VVVGADGVGK" in out
     assert "KRAS" in out
+    assert "wt_vital" in out
+    assert "il_iso" in out
+    assert "deam" in out
     assert seen["mutations"] == ["KRAS G12D"]
+    assert seen["mhc_class"] == "I"
+    assert seen["requested_alleles"] == ["HLA-A*11:01"]
+    assert seen["exclude_isobaric_il"] is False
     assert seen["endogenous_only"] is True
+    assert seen["evidence_package"] == "/tmp/pkg"
 
     monkeypatch.setattr(
         "sys.argv",
@@ -216,5 +241,8 @@ def test_catalog_mutations_discover_and_targeted_cli(monkeypatch, capsys):
     assert "peptide,wt_peptide,gene,mutation" in csv_out
     assert "VVVGADGVGK,VVVGAGGVGK,KRAS,G12D" in csv_out
     assert seen["mutations"] is None
+    assert seen["mhc_class"] == "I"
+    assert seen["requested_alleles"] is None
+    assert seen["exclude_isobaric_il"] is None
     assert seen["min_pmids"] == 3
     assert seen["exclude_healthy"] is True
