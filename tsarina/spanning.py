@@ -91,6 +91,9 @@ _SAMPLE_NARROWED_PROVENANCES: frozenset[str] = frozenset(
         "peptide_serotype_match",
         "sample_serotype_match",
         "haplotype_roster",
+        "curated_sample_typing",
+        "reference_cell_line_genotype",
+        "reference_strain_genotype",
     }
 )
 

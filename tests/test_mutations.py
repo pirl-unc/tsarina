@@ -320,29 +320,66 @@ def test_discover_mutant_ligands_normalizes_inputs_and_filters_endogenous(monkey
                 "wt_n_healthy_observations": 0,
                 "wt_alleles": "",
             },
+            {
+                "peptide": "YMDGTMSQV",
+                "wt_peptide": "YMNGTMSQV",
+                "gene": "TYR",
+                "mutation": "N371D",
+                "c_flank": "QGSA",
+                "n_rows": 2,
+                "n_pmids": 2,
+                "n_ex_vivo_observations": 2,
+                "n_cell_line_observations": 0,
+                "n_healthy_observations": 0,
+                "n_endogenous_observations": 2,
+                "n_engineered_antigen_observations": 0,
+                "alleles": "HLA-A*02:01",
+                "is_cedar_mutant": False,
+                "cedar_mutation_raw": "",
+                "wt_n_rows": 0,
+                "wt_n_healthy_observations": 0,
+                "wt_alleles": "",
+            },
         ]
     )
 
     def _fake_find(**kwargs):
+        captured.clear()
         captured.update(kwargs)
-        return sample.copy()
+        df = sample.copy()
+        if kwargs.get("endogenous_only"):
+            df = df[df["n_endogenous_observations"] > 0].reset_index(drop=True)
+        return df
 
     monkeypatch.setattr("hitlist.find_mutant_ligands", _fake_find)
 
     all_hits = discover_mutant_ligands(
         mutations=["KRAS G12D", "TP53:R175H", HOTSPOT_MUTATIONS[5]],
         host_species="human",
+        requested_alleles=["HLA-A*11:01"],
+        exclude_isobaric_il=False,
     )
     assert captured["mutations"] == ["KRAS:G12D", "TP53:R175H", "BRAF:V600E"]
     assert captured["species"] == "Homo sapiens"
-    assert len(all_hits) == 2
+    assert captured["mhc_class"] == "I"
+    assert captured["requested_alleles"] == ["HLA-A*11:01"]
+    assert captured["exclude_isobaric_il"] is False
+    assert len(all_hits) == 3
+    by_pep = all_hits.set_index("peptide")
+    assert by_pep.loc["VVVGADGVGK", "deamidation_disposition"] == "not_applicable"
+    assert by_pep.loc["YMDGTMSQV", "deamidation_disposition"] == "ngly1_motif_only"
     assert all_hits.attrs["species_context"]["host_species"] == "Homo sapiens"
 
     endog = discover_mutant_ligands(mutations="KRAS G12D, TP53 R175H", endogenous_only=True)
     assert captured["mutations"] == ["KRAS:G12D", "TP53:R175H"]
-    assert endog["peptide"].tolist() == ["VVVGADGVGK"]
+    assert captured["endogenous_only"] is True
+    assert endog["peptide"].tolist() == ["VVVGADGVGK", "YMDGTMSQV"]
 
-    discover_mutant_ligands(host_species="mouse", min_pmids=3)
+    discover_mutant_ligands(
+        host_species="mouse", min_pmids=3, mhc_class="II", evidence_package="/tmp/pkg"
+    )
     assert captured["mutations"] is None
     assert captured["species"] == "Mus musculus"
     assert captured["min_pmids"] == 3
+    assert captured["mhc_class"] == "II"
+    assert str(captured["package"]) == "/tmp/pkg"

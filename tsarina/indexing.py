@@ -52,7 +52,7 @@ def _artifact_states() -> tuple[tuple[int, int] | None, ...]:
 def _sources_registered() -> bool:
     """Whether hitlist can validate its artifacts against the raw exports.
 
-    ``build_observations`` raises when no IEDB/CEDAR export is registered, so
+    ``build_mhc_bundle`` raises when no IEDB/CEDAR export is registered, so
     an index copied in without its sources can only be taken as it is found.
     """
     from .datasources import resolve_dataset_paths
@@ -67,7 +67,7 @@ def ensure_index_built(
     """Ensure the hitlist observations parquet and its mappings sidecar are current.
 
     Whether an artifact is stale is hitlist's judgement, not tsarina's:
-    ``build_observations`` compares the stored observations artifact version
+    ``build_mhc_bundle`` compares the stored observations artifact version
     against the fingerprints of the curation YAMLs (hitlist#429) and validates
     the mapping contract for the sidecar (hitlist#404), rebuilding either one
     that no longer matches.  Existence alone is not freshness — gating on it is
@@ -96,7 +96,7 @@ def ensure_index_built(
     Path
         Path to ``observations.parquet``.
     """
-    from hitlist.builder import build_observations
+    from hitlist import build_mhc_bundle
     from hitlist.observations import is_built, observations_path
 
     observations = observations_path()
@@ -111,13 +111,13 @@ def ensure_index_built(
                 file=sys.stderr,
             )
         with redirect_stdout(sys.stderr):
-            build_observations(force=force)
+            build_mhc_bundle(force=force)
         return observations
 
     before = _artifact_states()
     report = io.StringIO()
     with redirect_stdout(report):
-        build_observations(force=False)
+        build_mhc_bundle(force=False)
     rebuilt = _artifact_states() != before
     if verbose and (rebuilt or report_current):
         if rebuilt:
@@ -199,7 +199,7 @@ def load_ms_evidence(
             include_binding=include_binding,
         )
 
-    from hitlist.observations import load_observations
+    from hitlist import load_mhc_binding, load_mhc_elution
 
     # One policy for every read: hitlist decides whether either artifact needs
     # rebuilding, so a peptide-only read no longer skips that check either.
@@ -217,11 +217,9 @@ def load_ms_evidence(
             sorted(peptides) if isinstance(peptides, (set, frozenset)) else list(peptides)
         )
 
-    df = load_observations(**load_kwargs)
+    df = load_mhc_elution(**load_kwargs)
     if include_binding:
-        from hitlist.observations import load_binding
-
-        df = pd.concat([df, load_binding(**load_kwargs)], ignore_index=True)
+        df = pd.concat([df, load_mhc_binding(**load_kwargs)], ignore_index=True)
 
     if drop_binding_assays and "is_binding_assay" in df.columns:
         df = df[~df["is_binding_assay"]]
