@@ -217,7 +217,16 @@ def _configure_parser(p: argparse.ArgumentParser) -> argparse.ArgumentParser:
         "--unrestricted-ms-max-percentile",
         type=float,
         default=0.5,
-        help="Max percentile for peptide-level MS support without usable allele (default 0.5).",
+        help="Max presentation percentile for peptide-level MS support without usable allele, default 0.5.",
+    )
+    ms_group.add_argument(
+        "--unrestricted-ms-max-affinity-percentile",
+        type=float,
+        default=1.0,
+        help=(
+            "Max binding affinity percentile for unrestricted_ms candidates so high "
+            "processing scores do not admit weak binders, default 1.0."
+        ),
     )
     ms_group.add_argument(
         "--include-predicted-only",
@@ -434,6 +443,9 @@ def handle(args: argparse.Namespace) -> None:
         monoallelic_ms_max_percentile=args.monoallelic_ms_max_percentile,
         sample_allele_ms_max_percentile=args.sample_allele_ms_max_percentile,
         unrestricted_ms_max_percentile=args.unrestricted_ms_max_percentile,
+        unrestricted_ms_max_affinity_percentile=getattr(
+            args, "unrestricted_ms_max_affinity_percentile", 1.0
+        ),
         include_predicted_only=args.include_predicted_only,
         predicted_only_max_percentile=args.predicted_only_max_percentile,
         peptides_per_cell=args.peptides_per_cell,
