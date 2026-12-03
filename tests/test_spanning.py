@@ -2665,6 +2665,74 @@ def test_unrestricted_ms_blocks_typed_peptides_serotypes_and_deconvolves_panel(m
     }
 
 
+def test_unrestricted_ms_affinity_percentile_filter_blocks_processing_score_artifacts(monkeypatch):
+    """unrestricted_ms requires binding affinity_percentile <= 1.0% by default so a high
+    allele-independent processing score cannot promote weak binders."""
+    peps = pd.DataFrame(
+        {
+            "peptide": ["CTERMY123"],
+            "length": [9],
+            "gene_name": ["PRAME"],
+            "gene_id": ["E2"],
+        }
+    )
+    monkeypatch.setattr("tsarina.peptides.cta_exclusive_peptides", lambda **kw: peps)
+    scores = pd.DataFrame(
+        [
+            # True binder: both presentation (0.05%) and affinity (0.20%) strong.
+            {
+                "peptide": "CTERMY123",
+                "allele": "HLA-A*01:01",
+                "presentation_percentile": 0.05,
+                "affinity_percentile": 0.20,
+                "affinity_nm": 25.0,
+            },
+            # Processing-score artifact: presentation passes 0.5% (0.41%) but affinity is weak (2.2%).
+            {
+                "peptide": "CTERMY123",
+                "allele": "HLA-C*07:02",
+                "presentation_percentile": 0.41,
+                "affinity_percentile": 2.20,
+                "affinity_nm": 640.0,
+            },
+        ]
+    )
+    monkeypatch.setattr(
+        "tsarina.scoring.score_presentation", lambda peptides, alleles, **kw: scores
+    )
+    hits = pd.DataFrame(
+        [
+            {
+                "peptide": "CTERMY123",
+                "mhc_restriction": "HLA class I",
+                "allele_resolution": "class_only",
+                "mhc_allele_provenance": "unmatched",
+                "mhc_allele_set": "",
+                "is_monoallelic": False,
+                "src_cancer": True,
+                "src_healthy_tissue": False,
+                "pmid": "35239002",
+            }
+        ]
+    )
+    monkeypatch.setattr("tsarina.ms_evidence.load_public_ms_hits", lambda peptides, **kw: hits)
+
+    default_long = spanning_pmhc_set(
+        ctas=["PRAME"],
+        alleles=["HLA-A*01:01", "HLA-C*07:02"],
+        output_format="long",
+    )
+    assert list(default_long["allele"]) == ["HLA-A*01:01"]
+
+    unfiltered = spanning_pmhc_set(
+        ctas=["PRAME"],
+        alleles=["HLA-A*01:01", "HLA-C*07:02"],
+        unrestricted_ms_max_affinity_percentile=None,
+        output_format="long",
+    )
+    assert set(unfiltered["allele"]) == {"HLA-A*01:01", "HLA-C*07:02"}
+
+
 def test_panel_summary_resolves_semicolon_and_alias_proteoforms_for_tcga():
     """tsarina#239: semicolon-delimited cta_members and proteoform aliases
     resolve non-zero TCGA expression instead of silently reporting 0.0%."""

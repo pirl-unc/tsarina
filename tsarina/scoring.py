@@ -129,12 +129,14 @@ def _load_mhcflurry_presentation_predictor():
 
 
 def _score_mhcflurry(peptides: list[str], alleles: list[str]) -> pd.DataFrame:
-    """Score with MHCflurry without requesting unused affinity percentiles.
+    """Score with MHCflurry, requesting affinity percentiles with safe fallback.
 
-    MHCflurry presentation percentiles are required by tsarina's ranking and
-    tiering logic. Affinity percentile ranks are not used, and some supported
-    alleles lack that separate calibration curve, so requesting them can fail
-    even when raw affinity and presentation predictions are available.
+    MHCflurry presentation percentiles drive ranking/tiering, and affinity
+    percentiles gate ``unrestricted_ms`` candidates so high allele-independent
+    processing scores cannot promote weak binders. Some rare supported alleles
+    lack a separate affinity-percentile calibration curve; if MHCflurry raises
+    on ``include_affinity_percentile=True``, retry with
+    ``include_affinity_percentile=False`` so scoring still completes cleanly.
     """
     unique_peptides = _unique_in_order(peptides)
     unique_alleles = _unique_in_order(alleles)
@@ -143,12 +145,20 @@ def _score_mhcflurry(peptides: list[str], alleles: list[str]) -> pd.DataFrame:
 
     predictor = _load_mhcflurry_presentation_predictor()
     allele_samples = {allele: [allele] for allele in unique_alleles}
-    result = predictor.predict(
-        peptides=unique_peptides,
-        alleles=allele_samples,
-        include_affinity_percentile=False,
-        verbose=0,
-    )
+    try:
+        result = predictor.predict(
+            peptides=unique_peptides,
+            alleles=allele_samples,
+            include_affinity_percentile=True,
+            verbose=0,
+        )
+    except (ValueError, KeyError):
+        result = predictor.predict(
+            peptides=unique_peptides,
+            alleles=allele_samples,
+            include_affinity_percentile=False,
+            verbose=0,
+        )
     if result.empty:
         return _empty_scores()
 
@@ -159,7 +169,7 @@ def _score_mhcflurry(peptides: list[str], alleles: list[str]) -> pd.DataFrame:
             "presentation_score": result.get("presentation_score", pd.NA),
             "presentation_percentile": result.get("presentation_percentile", pd.NA),
             "affinity_nm": result.get("affinity", pd.NA),
-            "affinity_percentile": pd.NA,
+            "affinity_percentile": result.get("affinity_percentile", pd.NA),
         }
     )
     return out[_SCORE_COLUMNS].reset_index(drop=True)

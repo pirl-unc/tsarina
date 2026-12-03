@@ -70,10 +70,45 @@ def test_non_mhcflurry_predictor_import_error_mentions_topiary(monkeypatch):
     assert sys.executable in str(excinfo.value)
 
 
-def test_mhcflurry_direct_path_batches_and_skips_affinity_percentiles(monkeypatch):
-    """Regression for alleles with affinity support but no affinity-percentile calibration."""
+def test_mhcflurry_direct_path_batches_and_falls_back_on_missing_affinity_percentile(monkeypatch):
+    """Requests affinity percentiles by default, falling back cleanly when an allele lacks calibration."""
     import tsarina.scoring as scoring
 
+    # 1. Standard alleles: include_affinity_percentile=True succeeds in a single call.
+    ok_calls = []
+
+    class CalibratedMHCflurryPredictor:
+        def predict(self, *, peptides, alleles, include_affinity_percentile, verbose):
+            ok_calls.append(include_affinity_percentile)
+            rows = []
+            for sample_name in alleles:
+                for peptide in peptides:
+                    rows.append(
+                        {
+                            "peptide": peptide,
+                            "sample_name": sample_name,
+                            "best_allele": sample_name,
+                            "affinity": 35.4,
+                            "affinity_percentile": 0.42 if include_affinity_percentile else pd.NA,
+                            "presentation_score": 0.78,
+                            "presentation_percentile": 0.31,
+                        }
+                    )
+            return pd.DataFrame(rows)
+
+    monkeypatch.setattr(
+        scoring,
+        "_load_mhcflurry_presentation_predictor",
+        lambda: CalibratedMHCflurryPredictor(),
+    )
+    calibrated = scoring.score_presentation(
+        peptides=["SLYNTVATL"],
+        alleles=["HLA-A*02:01"],
+    )
+    assert ok_calls == [True]
+    assert calibrated.iloc[0]["affinity_percentile"] == 0.42
+
+    # 2. Uncalibrated exotic allele: falls back to include_affinity_percentile=False.
     calls = []
 
     class FakeMHCflurryPresentationPredictor:
@@ -122,8 +157,9 @@ def test_mhcflurry_direct_path_batches_and_skips_affinity_percentiles(monkeypatc
         alleles=["HLA-A*02:01", "HLA-C*15:05", "HLA-C*15:05"],
     )
 
-    assert len(calls) == 1
-    assert calls[0] == {
+    assert len(calls) == 2
+    assert calls[0]["include_affinity_percentile"] is True
+    assert calls[1] == {
         "peptides": ["SLYNTVATL", "GILGFVFTL"],
         "alleles": {
             "HLA-A*02:01": ["HLA-A*02:01"],

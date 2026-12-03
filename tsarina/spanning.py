@@ -58,6 +58,7 @@ _DEFAULT_CANCER_TYPE_PREVALENCE_FLOOR = 0.05
 _DEFAULT_MONOALLELIC_MS_MAX_PERCENTILE = 2.0
 _DEFAULT_SAMPLE_ALLELE_MS_MAX_PERCENTILE = 1.0
 _DEFAULT_UNRESTRICTED_MS_MAX_PERCENTILE = 0.5
+_DEFAULT_UNRESTRICTED_MS_MAX_AFFINITY_PERCENTILE = 1.0
 _DEFAULT_PREDICTED_ONLY_MAX_PERCENTILE = 0.1
 _DEFAULT_PEPTIDES_PER_CELL = 3
 
@@ -458,6 +459,8 @@ def spanning_pmhc_set(
     monoallelic_ms_max_percentile: float = _DEFAULT_MONOALLELIC_MS_MAX_PERCENTILE,
     sample_allele_ms_max_percentile: float = _DEFAULT_SAMPLE_ALLELE_MS_MAX_PERCENTILE,
     unrestricted_ms_max_percentile: float = _DEFAULT_UNRESTRICTED_MS_MAX_PERCENTILE,
+    unrestricted_ms_max_affinity_percentile: float
+    | None = _DEFAULT_UNRESTRICTED_MS_MAX_AFFINITY_PERCENTILE,
     include_predicted_only: bool = False,
     predicted_only_max_percentile: float = _DEFAULT_PREDICTED_ONLY_MAX_PERCENTILE,
     max_percentile: float | None = None,
@@ -763,6 +766,7 @@ def spanning_pmhc_set(
             evidence_package=evidence_package,
             predictor=predictor,
             cutoffs=cutoffs,
+            unrestricted_ms_max_affinity_percentile=unrestricted_ms_max_affinity_percentile,
             include_predicted_only=include_predicted_only,
             peptides_per_cell=peptides_per_cell,
             enforce_live_ms_safety=ctas is None,
@@ -1311,6 +1315,8 @@ def _select_cta_batch(
     selection_allowlist: Iterable[str] | None,
     exclude_vital_tissue_expression: bool,
     group_identical_cta_peptide_sets: bool,
+    unrestricted_ms_max_affinity_percentile: float
+    | None = _DEFAULT_UNRESTRICTED_MS_MAX_AFFINITY_PERCENTILE,
     on_progress: Callable[[str], None] | None = None,
     progress_bar: bool = False,
     score_chunk_size: int | None = None,
@@ -1429,6 +1435,7 @@ def _select_cta_batch(
         evidence_stats=evidence_stats,
         cutoffs=cutoffs,
         include_predicted_only=include_predicted_only,
+        unrestricted_ms_max_affinity_percentile=unrestricted_ms_max_affinity_percentile,
     )
     return _top_per_cell(candidates, peptides_per_cell=peptides_per_cell)
 
@@ -2437,6 +2444,8 @@ def _candidate_rows(
     evidence_stats: dict[tuple[str, str | None, str], dict[str, object]],
     cutoffs: dict[str, float],
     include_predicted_only: bool,
+    unrestricted_ms_max_affinity_percentile: float
+    | None = _DEFAULT_UNRESTRICTED_MS_MAX_AFFINITY_PERCENTILE,
 ) -> pd.DataFrame:
     columns = [*_LONG_OUTPUT_COLUMNS, *_INTERNAL_SELECTED_COLUMNS, "_tier_rank"]
     if scores.empty or "presentation_percentile" not in scores.columns:
@@ -2460,6 +2469,7 @@ def _candidate_rows(
         peptide = str(row.peptide)
         allele = str(row.allele)
         percentile = float(row.presentation_percentile)
+        affinity_percentile = getattr(row, "affinity_percentile", pd.NA)
         chosen_tier = None
         evidence = None
         for tier in ("monoallelic_ms", "sample_allele_ms", "unrestricted_ms"):
@@ -2470,6 +2480,13 @@ def _candidate_rows(
             # Inclusive: the docstrings call these the *maximum* percentile, and
             # personalize._assign_tiers uses an inclusive (<=) cutoff too.
             if tier_evidence is not None and percentile <= cutoffs[tier]:
+                if (
+                    tier == "unrestricted_ms"
+                    and unrestricted_ms_max_affinity_percentile is not None
+                    and pd.notna(affinity_percentile)
+                    and float(affinity_percentile) > unrestricted_ms_max_affinity_percentile
+                ):
+                    continue
                 chosen_tier = tier
                 evidence = tier_evidence
                 break
