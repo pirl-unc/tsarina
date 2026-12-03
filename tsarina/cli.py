@@ -23,7 +23,7 @@ Usage::
     tsarina data register iedb /path/to/file  # register a manual download
     tsarina data path iedb                    # print path to a dataset
     tsarina data remove iedb                  # unregister (keeps the file)
-    tsarina build observations [--force]      # build the observations index
+    tsarina build mhc-bundle [--force]        # build the hitlist MHC bundle index
 
     # Environment & discovery
     tsarina status                             # installed versions, policy, index & models
@@ -547,14 +547,14 @@ def _build_observations(args: argparse.Namespace) -> None:
     from .indexing import ensure_index_built
 
     path = ensure_index_built(force=args.force, verbose=True, report_current=True)
-    print(f"Observations index: {path}")
+    print(f"MHC bundle index: {path}")
 
 
 def _data_build(args: argparse.Namespace) -> None:
-    # Deprecated: mirror hitlist's `data build` -> `build observations` move.
+    # Deprecated: mirror hitlist's `data build` -> `build mhc-bundle` move.
     print(
         "Note: `tsarina data build` is deprecated and will be removed in tsarina 2.0; "
-        "use `tsarina build observations`.",
+        "use `tsarina build mhc-bundle`.",
         file=sys.stderr,
     )
     _build_observations(args)
@@ -718,7 +718,7 @@ def _build_data_parser(sub: argparse._SubParsersAction) -> None:
 
     p_build = data_sub.add_parser(
         "build",
-        help="DEPRECATED — use `tsarina build observations`",
+        help="DEPRECATED — use `tsarina build mhc-bundle`",
     )
     _add_cache_root_arg(p_build)
     p_build.add_argument("--force", "-f", action="store_true", help="Rebuild from scratch")
@@ -726,19 +726,23 @@ def _build_data_parser(sub: argparse._SubParsersAction) -> None:
 
 
 def _build_usage_error(args: argparse.Namespace) -> None:
-    print("Usage: tsarina build observations [--force]", file=sys.stderr)
+    print("Usage: tsarina build mhc-bundle [--force]", file=sys.stderr)
     sys.exit(2)
 
 
 def _build_build_parser(sub: argparse._SubParsersAction) -> None:
     build_parser = sub.add_parser(
-        "build", help="Build cached artifacts (observations index from IEDB/CEDAR)"
+        "build", help="Build cached artifacts (hitlist MHC bundle from IEDB/CEDAR)"
     )
     build_parser.set_defaults(func=_build_usage_error)
     build_sub = build_parser.add_subparsers(dest="build_command")
     p_obs = build_sub.add_parser(
-        "observations",
-        help="Build the hitlist observations index (IEDB + CEDAR; cached after first run)",
+        "mhc-bundle",
+        aliases=["observations"],
+        help=(
+            "Build the hitlist MHC bundle index (IEDB + CEDAR; cached after first run; "
+            "alias: `observations`)"
+        ),
     )
     p_obs.add_argument("--force", "-f", action="store_true", help="Rebuild from scratch")
     p_obs.set_defaults(func=_build_observations)

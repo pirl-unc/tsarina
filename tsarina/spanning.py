@@ -97,6 +97,62 @@ _SAMPLE_NARROWED_PROVENANCES: frozenset[str] = frozenset(
     }
 )
 
+#: ``mhc_allele_set_completeness`` values (hitlist>=2.71, #1053/#1055/#37) that
+#: denote multi-donor cohort pools or over-diploid typing dumps rather than an
+#: individual sample's genotype. Includes the pre-2.71 alias
+#: ``study_pool_over_diploid`` for legacy Parquet files.
+_NON_SAMPLE_GENOTYPE_COMPLETENESS: frozenset[str] = frozenset(
+    {
+        "pooled_or_over_diploid",
+        "study_pool_over_diploid",
+        "untyped",
+    }
+)
+
+#: Completeness values unsuitable for best-of-haplotype deconvolution in
+#: ``spanning_pmhc_set``: cohort pools do not identify a donor, and
+#: ``partial_subset`` samples (e.g. A2+-screened donors under pan-class IP) omit
+#: co-expressed donor alleles that could actually have presented the peptide.
+_INCOMPLETE_DECONVOLUTION_COMPLETENESS: frozenset[str] = (
+    _NON_SAMPLE_GENOTYPE_COMPLETENESS | frozenset({"partial_subset"})
+)
+
+
+def _row_allele_set_completeness(row: object) -> str:
+    """Return normalized ``mhc_allele_set_completeness`` (or legacy ``mhc_bag_completeness``)."""
+    for col in ("mhc_allele_set_completeness", "mhc_bag_completeness"):
+        raw = row.get(col, "") if hasattr(row, "get") else getattr(row, col, "")
+        if raw is None or (not isinstance(raw, str) and bool(pd.isna(raw))):
+            continue
+        text = str(raw).strip().lower()
+        if text and text != "nan":
+            return text
+    return ""
+
+
+def _has_usable_sample_allele_set(row: object, *, allow_partial_subset: bool = False) -> bool:
+    """Whether *row*'s ``mhc_allele_set`` represents a usable single-sample genotype.
+
+    Checks both ``mhc_allele_provenance`` (must be sample-narrowed rather than a
+    study pool) and ``mhc_allele_set_completeness`` (hitlist>=2.71):
+    ``pooled_or_over_diploid`` cohort pools are always excluded; ``partial_subset``
+    is excluded for best-of-haplotype deconvolution unless *allow_partial_subset*
+    is True (used by affinity-threshold support without a best-of-haplotype gate).
+    Missing/blank completeness values stay allowed for legacy or synthetic rows.
+    """
+    provenance = str(row.get("mhc_allele_provenance", "") if hasattr(row, "get") else "").strip()
+    if provenance not in _SAMPLE_NARROWED_PROVENANCES:
+        return False
+    completeness = _row_allele_set_completeness(row)
+    if not completeness:
+        return True
+    blocked = (
+        _NON_SAMPLE_GENOTYPE_COMPLETENESS
+        if allow_partial_subset
+        else _INCOMPLETE_DECONVOLUTION_COMPLETENESS
+    )
+    return completeness not in blocked
+
 
 def _compact_cta_name(value: object) -> str:
     return "".join(ch for ch in str(value).upper() if ch.isalnum())
@@ -1250,7 +1306,7 @@ def _select_cta_batch(
         raise RuntimeError(
             "tsarina panel requires the hitlist observations index for public-MS "
             "evidence. Register IEDB/CEDAR data if needed, then run "
-            "`tsarina build observations --force`."
+            "`tsarina build mhc-bundle --force`."
         ) from e
     _report_progress(on_progress, f"Loaded {len(hits)} public MS evidence rows.")
 
@@ -1987,8 +2043,7 @@ def _score_alleles_for_panel(allele_list: list[str], hits: pd.DataFrame) -> list
         if len(restriction_alleles) > 1 and panel_alleles & restriction_alleles:
             add_alleles(restriction_alleles)
 
-        provenance = str(row.get("mhc_allele_provenance", "")).strip()
-        if provenance in _SAMPLE_NARROWED_PROVENANCES:
+        if _has_usable_sample_allele_set(row, allow_partial_subset=False):
             add_alleles(_exact_hla_alleles(row.get("mhc_allele_set", "")))
     return out
 
@@ -2223,17 +2278,19 @@ def _build_evidence_stats(
         exact_panel_alleles = restriction_alleles & panel_alleles
         is_monoallelic = _is_truthy(row.get("is_monoallelic", False))
         sample_alleles = _exact_hla_alleles(row.get("mhc_allele_set", ""))
-        provenance = str(row.get("mhc_allele_provenance", "")).strip()
+        usable_sample_set = bool(sample_alleles) and _has_usable_sample_allele_set(
+            row, allow_partial_subset=False
+        )
         matched = False
 
-        if restriction_alleles or (provenance in _SAMPLE_NARROWED_PROVENANCES and sample_alleles):
+        if restriction_alleles or usable_sample_set:
             typed_ms_peptides.add(peptide)
 
         if is_monoallelic and len(restriction_alleles) == 1 and exact_panel_alleles:
             for allele in exact_panel_alleles:
                 _add_evidence(stats, (peptide, allele, "monoallelic_ms"), row)
             matched = True
-        elif provenance in _SAMPLE_NARROWED_PROVENANCES and sample_alleles:
+        elif usable_sample_set:
             for allele in sorted(panel_alleles & sample_alleles):
                 if _is_best_deconvolved_allele(peptide, allele, sample_alleles, score_lookup):
                     _add_evidence(stats, (peptide, allele, "sample_allele_ms"), row)

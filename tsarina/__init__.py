@@ -113,7 +113,12 @@ if TYPE_CHECKING:
         cta_symbol_for_alias,
     )
     from .ms_attribution import attribute_ms_evidence, summarize_ms_attribution
-    from .ms_evidence import annotate_ms_detectability, cta_healthy_tissue_ms_hits
+    from .ms_evidence import (
+        annotate_ms_detectability,
+        cta_healthy_tissue_ms_hits,
+        load_species_bulk_proteomics,
+        nonhuman_bulk_proteomics_catalog,
+    )
     from .mutations import HOTSPOT_MUTATIONS, discover_mutant_ligands, mutant_peptides
     from .near_self import (
         annotate_cta_safety_caveats,
@@ -223,7 +228,9 @@ _LAZY = {
     "hpa_cancer_ihc_prevalence": (".cancer_expression", "hpa_cancer_ihc_prevalence"),
     "hpa_cancer_rna_prevalence": (".cancer_expression", "hpa_cancer_rna_prevalence"),
     "load_evidence_store_ms_hits": (".evidence_store", "load_evidence_store_ms_hits"),
+    "load_species_bulk_proteomics": (".ms_evidence", "load_species_bulk_proteomics"),
     "mutant_peptides": (".mutations", "mutant_peptides"),
+    "nonhuman_bulk_proteomics_catalog": (".ms_evidence", "nonhuman_bulk_proteomics_catalog"),
     "orfdata_viral_peptides": (".viral", "orfdata_viral_peptides"),
     "orfdata_viral_subsets": (".viral", "orfdata_viral_subsets"),
     "panel_names": (".alleles", "panel_names"),
@@ -330,7 +337,9 @@ __all__ = [
     "hpa_cancer_ihc_prevalence",
     "hpa_cancer_rna_prevalence",
     "load_evidence_store_ms_hits",
+    "load_species_bulk_proteomics",
     "mutant_peptides",
+    "nonhuman_bulk_proteomics_catalog",
     "orfdata_viral_peptides",
     "orfdata_viral_subsets",
     "panel_names",

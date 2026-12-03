@@ -396,3 +396,75 @@ def annotate_ms_detectability(
     out["c_terminal_cysteine"] = c_term_cys.to_numpy(dtype=bool)
     out["ms_detectability_note"] = notes.astype(str).to_numpy()
     return out
+
+
+def nonhuman_bulk_proteomics_catalog(
+    host_species: str | None = None,
+    *,
+    granularity: str | None = None,
+) -> list[dict]:
+    """Return Hitlist 2.69+'s curated non-human bulk proteomics catalog (offline).
+
+    Covers 7 non-human vertebrates (including mouse ``Mus musculus`` and dog
+    ``Canis lupus familiaris``) from PeptideAtlas peptide compendia and PaxDb
+    5.0 protein abundance tables. Bulk shotgun proteomics measures whole-protein
+    detectability/abundance and is **not** MHC elution evidence; Tsarina never
+    admits bulk proteomics into MHC presentation tiers.
+
+    Parameters
+    ----------
+    host_species
+        Optional species filter (e.g. ``"mouse"``, ``"dog"``, ``"Mus musculus"``).
+        Common Tsarina host aliases are normalized to canonical binomials via
+        :func:`tsarina.species.resolve_species_context`.
+    granularity
+        Optional granularity filter forwarded to Hitlist (e.g. ``"peptide"`` or
+        ``"protein"``).
+    """
+    from hitlist.bulk_proteomics import load_nonhuman_bulk_catalog
+
+    species_arg: str | None = None
+    if host_species is not None:
+        from .species import resolve_species_context
+
+        try:
+            species_arg = resolve_species_context(host_species).mhc_species
+        except ValueError:
+            species_arg = host_species
+    return load_nonhuman_bulk_catalog(species=species_arg, granularity=granularity)
+
+
+def load_species_bulk_proteomics(
+    host_species: str = "human",
+    *,
+    gene_name: str | list[str] | None = None,
+    source: str | list[str] | None = None,
+    cell_line: str | list[str] | None = None,
+    abundance_percentile_min: float | None = None,
+    abundance_percentile_max: float | None = None,
+) -> pd.DataFrame:
+    """Load species-scoped whole-proteome bulk MS rows from Hitlist 2.69+.
+
+    Delegates to :func:`hitlist.load_bulk_proteomics` with canonical species
+    resolution for ``"human"``, ``"mouse"``, and ``"dog"`` (plus any binomial or
+    NCBI TaxID supported by Hitlist) and stamps ``df.attrs["species_context"]``.
+
+    Bulk shotgun proteomics is strictly separate from MHC ligand elution and is
+    intended for protein-detectability or abundance cross-checks, never for MHC
+    presentation tiering.
+    """
+    from hitlist import load_bulk_proteomics
+
+    from .species import resolve_species_context
+
+    ctx = resolve_species_context(host_species)
+    df = load_bulk_proteomics(
+        cell_line=cell_line,
+        gene_name=gene_name,
+        source=source,
+        abundance_percentile_min=abundance_percentile_min,
+        abundance_percentile_max=abundance_percentile_max,
+        species=ctx.mhc_species,
+    )
+    df.attrs["species_context"] = ctx.to_provenance()
+    return df

@@ -447,3 +447,40 @@ def test_load_public_ms_hits_raw_path_uses_positive_ms_admission(monkeypatch):
         include_other_assays=True,
     )
     assert set(with_other["peptide"]) == {"MSPOS0001", "GVYDGREHTV"}
+
+
+def test_nonhuman_bulk_proteomics_catalog_and_species_loader(monkeypatch):
+    from tsarina.ms_evidence import (
+        load_species_bulk_proteomics,
+        nonhuman_bulk_proteomics_catalog,
+    )
+
+    mouse_sources = nonhuman_bulk_proteomics_catalog("mouse")
+    assert len(mouse_sources) >= 2
+    assert all(row["species"] == "Mus musculus" for row in mouse_sources)
+
+    dog_sources = nonhuman_bulk_proteomics_catalog("dog", granularity="peptide")
+    assert len(dog_sources) >= 1
+    assert all(row["species"] == "Canis lupus familiaris" for row in dog_sources)
+
+    captured: dict = {}
+
+    def _fake_load_bulk(**kwargs):
+        captured.update(kwargs)
+        return pd.DataFrame(
+            [
+                {
+                    "gene_name": "Magea4",
+                    "species": "Mus musculus",
+                    "abundance_percentile": 85.0,
+                }
+            ]
+        )
+
+    monkeypatch.setattr("hitlist.load_bulk_proteomics", _fake_load_bulk)
+    df = load_species_bulk_proteomics("mouse", gene_name="Magea4", abundance_percentile_min=50.0)
+    assert captured["species"] == "Mus musculus"
+    assert captured["gene_name"] == "Magea4"
+    assert captured["abundance_percentile_min"] == 50.0
+    assert df.attrs["species_context"]["host_species"] == "Mus musculus"
+    assert len(df) == 1

@@ -36,6 +36,7 @@ _COMMANDS = [
     ["data", "list"],
     ["data", "available"],
     ["build", "--help"],
+    ["build", "mhc-bundle", "--help"],
     ["build", "observations", "--help"],
     ["hits", "--help"],
     ["personalize", "--help"],

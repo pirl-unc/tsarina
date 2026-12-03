@@ -88,7 +88,7 @@ def ensure_index_built(
         cached artifacts are reused unchanged.
     report_current
         Also replay hitlist's summary when nothing needed rebuilding.  For
-        ``tsarina build observations``, where describing the index is the point
+        ``tsarina build mhc-bundle``, where describing the index is the point
         of the command.
 
     Returns
