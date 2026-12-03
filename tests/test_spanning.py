@@ -2572,7 +2572,8 @@ def test_monoallelic_ms_accumulates_sample_allele_evidence_and_outranks_sample_o
 def test_unrestricted_ms_blocks_typed_peptides_serotypes_and_deconvolves_panel(monkeypatch):
     """tsarina#238: peptides with typed MS never leak via unrestricted_ms,
     serological labels like HLA-A2 never enter unrestricted_ms, and genuinely
-    untyped peptides deconvolve to their best panel allele."""
+    untyped peptides attest to antigen processing and admit every requested
+    panel allele crossing the unrestricted_ms presentation-percentile cutoff."""
     peps = pd.DataFrame(
         {
             "peptide": ["TYPEDPEP1", "SEROPEP1", "UNTYPED1"],
@@ -2586,10 +2587,13 @@ def test_unrestricted_ms_blocks_typed_peptides_serotypes_and_deconvolves_panel(m
         [
             {"peptide": "TYPEDPEP1", "allele": "HLA-A*02:01", "presentation_percentile": 0.05},
             {"peptide": "TYPEDPEP1", "allele": "HLA-A*24:02", "presentation_percentile": 0.20},
+            {"peptide": "TYPEDPEP1", "allele": "HLA-B*07:02", "presentation_percentile": 1.20},
             {"peptide": "SEROPEP1", "allele": "HLA-A*02:01", "presentation_percentile": 0.10},
             {"peptide": "SEROPEP1", "allele": "HLA-A*24:02", "presentation_percentile": 0.15},
+            {"peptide": "SEROPEP1", "allele": "HLA-B*07:02", "presentation_percentile": 1.20},
             {"peptide": "UNTYPED1", "allele": "HLA-A*02:01", "presentation_percentile": 0.30},
             {"peptide": "UNTYPED1", "allele": "HLA-A*24:02", "presentation_percentile": 0.08},
+            {"peptide": "UNTYPED1", "allele": "HLA-B*07:02", "presentation_percentile": 1.20},
         ]
     )
     monkeypatch.setattr(
@@ -2647,13 +2651,16 @@ def test_unrestricted_ms_blocks_typed_peptides_serotypes_and_deconvolves_panel(m
 
     long = spanning_pmhc_set(
         ctas=["PRAME"],
-        alleles=["HLA-A*02:01", "HLA-A*24:02"],
+        alleles=["HLA-A*02:01", "HLA-A*24:02", "HLA-B*07:02"],
         unrestricted_ms_max_percentile=0.5,
         output_format="long",
     )
     pairs = set(zip(long["peptide"], long["allele"], long["evidence_tier"]))
+    # UNTYPED1 admits both HLA-A*02:01 (0.30%) and HLA-A*24:02 (0.08%) crossing <= 0.5%,
+    # while rejecting HLA-B*07:02 (1.20%). TYPEDPEP1 never leaks via unrestricted_ms.
     assert pairs == {
         ("TYPEDPEP1", "HLA-A*02:01", "sample_allele_ms"),
+        ("UNTYPED1", "HLA-A*02:01", "unrestricted_ms"),
         ("UNTYPED1", "HLA-A*24:02", "unrestricted_ms"),
     }
 
@@ -2989,15 +2996,40 @@ def test_predicted_restriction_re_deconvolution_in_spanning_and_vaccine_inputs()
     }
     ev = _build_evidence_stats(hits, ["HLA-A*02:01", "HLA-B*07:02"], score_lookup)
 
-    assert ("PREDONLY1", "HLA-B*07:02", "unrestricted_ms") in ev
+    assert ("PREDONLY1", None, "unrestricted_ms") in ev
     assert ("PREDONLY1", "HLA-A*02:01", "sample_allele_ms") not in ev
-    assert ev[("PREDONLY1", "HLA-B*07:02", "unrestricted_ms")]["ms_restriction_evidence"] == (
-        "predicted"
+    assert ev[("PREDONLY1", None, "unrestricted_ms")]["ms_restriction_evidence"] == "predicted"
+    assert ev[("PREDONLY1", None, "unrestricted_ms")]["ms_predicted_restriction_hit_count"] == 1
+
+    # Verify _candidate_rows admits HLA-B*07:02 (0.1% <= 0.5%) and rejects HLA-A*02:01 (4.0%).
+    from tsarina.spanning import _candidate_rows
+
+    pep_df = pd.DataFrame(
+        [
+            {"peptide": "PREDONLY1", "gene_name": "PRAME", "length": 9},
+            {"peptide": "PREDSAMP1", "gene_name": "PRAME", "length": 9},
+            {"peptide": "MONOKEEP1", "gene_name": "PRAME", "length": 9},
+        ]
     )
-    assert (
-        ev[("PREDONLY1", "HLA-B*07:02", "unrestricted_ms")]["ms_predicted_restriction_hit_count"]
-        == 1
+    cands = _candidate_rows(
+        scores=scores,
+        pep_df=pep_df,
+        allele_list=["HLA-A*02:01", "HLA-B*07:02"],
+        evidence_stats=ev,
+        cutoffs={
+            "monoallelic_ms": 2.0,
+            "sample_allele_ms": 1.0,
+            "unrestricted_ms": 0.5,
+            "predicted_only": 0.1,
+        },
+        include_predicted_only=False,
     )
+    cand_pairs = set(zip(cands["peptide"], cands["allele"], cands["evidence_tier"]))
+    assert cand_pairs == {
+        ("PREDONLY1", "HLA-B*07:02", "unrestricted_ms"),
+        ("PREDSAMP1", "HLA-B*07:02", "sample_allele_ms"),
+        ("MONOKEEP1", "HLA-A*02:01", "monoallelic_ms"),
+    }
 
     assert ("PREDSAMP1", "HLA-B*07:02", "sample_allele_ms") in ev
     assert (
