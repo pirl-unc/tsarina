@@ -43,9 +43,14 @@ def test_presentation_scores_cover_requested_pairs(presentation_predictor, monke
     assert set(zip(result.peptide, result.allele)) == {
         (peptide, allele) for peptide in peptides for allele in alleles
     }
-    for column in ["affinity_nm", "presentation_score", "presentation_percentile"]:
+    for column in [
+        "affinity_nm",
+        "affinity_percentile",
+        "presentation_score",
+        "presentation_percentile",
+    ]:
         assert np.isfinite(result[column]).all(), column
     assert (result.affinity_nm > 0).all()
+    assert result.affinity_percentile.between(0, 100).all()
     assert result.presentation_score.between(0, 1).all()
     assert result.presentation_percentile.between(0, 100).all()
-    assert result.affinity_percentile.isna().all()
