@@ -396,3 +396,78 @@ def test_attribute_ms_evidence_surfaces_hitlist_organ_and_antigen_provenance():
     assert int(row["n_monoallelic_observations"]) == 2
     assert bool(row["ms_in_vital_organ"]) is True
     assert row["ms_vital_organs"] == "heart"
+
+
+def test_attribute_ms_evidence_gates_predicted_restrictions_and_cohort_pools():
+    """Upstream predicted restrictions never claim exact_requested_mhc, cohort pools
+    never enter donor_set_ambiguous, and Tsarina's predicted_assignments can re-predict them."""
+    obs = pd.DataFrame(
+        [
+            {
+                "peptide": "PREDPEP01",
+                "mhc_restriction": "HLA-A*02:01",
+                "mhc_allele_provenance": "exact",
+                "mhc_allele_set": "",
+                "mhc_class": "I",
+                "is_monoallelic": False,
+                "is_predicted_restriction": True,
+                "restriction_evidence": "predicted",
+                "mhc_restriction_evidence_code": "Statistically inferred by motif or alleles present",
+                "is_ms_observation": True,
+                "pmid": "32938616",
+            },
+            {
+                "peptide": "PREDSAMP1",
+                "mhc_restriction": "HLA-A*02:01",
+                "mhc_allele_provenance": "curated_sample_typing",
+                "mhc_allele_set": "HLA-A*02:01;HLA-B*07:02",
+                "mhc_allele_set_completeness": "complete",
+                "mhc_class": "I",
+                "is_monoallelic": False,
+                "restriction_evidence": "unknown",
+                "mhc_restriction_evidence_code": "Statistically inferred by motif or alleles present",
+                "is_ms_observation": True,
+                "pmid": "35580925",
+            },
+            {
+                "peptide": "POOLPEP01",
+                "mhc_restriction": "HLA class I",
+                "mhc_allele_provenance": "sample_allele_match",
+                "mhc_allele_set": "HLA-A*02:01;HLA-A*01:01;HLA-A*03:01",
+                "mhc_allele_set_completeness": "pooled_or_over_diploid",
+                "mhc_class": "I",
+                "is_monoallelic": False,
+                "is_ms_observation": True,
+                "pmid": "28832583",
+            },
+        ]
+    )
+    # Without Tsarina predicted_assignments:
+    attributed = attribute_ms_evidence(
+        ["PREDPEP01", "PREDSAMP1", "POOLPEP01"],
+        obs,
+        requested_alleles=["HLA-A*02:01", "HLA-B*07:02"],
+    )
+    by_pep = attributed.set_index("peptide")
+    assert by_pep.loc["PREDPEP01", "ms_attribution_tier"] == CLASS_OR_SEROTYPE_ONLY
+    assert by_pep.loc["PREDSAMP1", "ms_attribution_tier"] == DONOR_SET_AMBIGUOUS
+    assert by_pep.loc["POOLPEP01", "ms_attribution_tier"] == CLASS_OR_SEROTYPE_ONLY
+    assert bool(by_pep.loc["PREDPEP01", "is_predicted_restriction"]) is True
+    assert by_pep.loc["PREDPEP01", "restriction_evidence"] == "predicted"
+    assert "Statistically inferred" in by_pep.loc["PREDPEP01", "mhc_restriction_evidence_code"]
+
+    summary = summarize_ms_attribution(attributed).set_index("peptide")
+    assert int(summary.loc["PREDPEP01", "n_predicted_restriction_observations"]) == 1
+    assert summary.loc["PREDPEP01", "ms_restriction_evidence"] == "predicted"
+    assert int(summary.loc["PREDSAMP1", "n_predicted_restriction_observations"]) == 1
+
+    # With Tsarina's own predicted_assignments, PREDPEP01 upgrades to predicted_restriction
+    # using Tsarina's chosen allele (HLA-B*07:02 rather than the paper's HLA-A*02:01).
+    repred = attribute_ms_evidence(
+        ["PREDPEP01"],
+        obs,
+        requested_alleles=["HLA-A*02:01", "HLA-B*07:02"],
+        predicted_assignments=pd.DataFrame([{"peptide": "PREDPEP01", "allele": "HLA-B*07:02"}]),
+    )
+    assert repred.iloc[0]["ms_attribution_tier"] == PREDICTED_RESTRICTION
+    assert repred.iloc[0]["matched_requested_alleles"] == "HLA-B*07:02"

@@ -505,18 +505,30 @@ def sample_affinity_support(hits, scores, alleles, cutoff, allow_untyped):
         _exact_hla_alleles,
         _finalize_evidence_bucket,
         _has_usable_sample_allele_set,
+        _is_predicted_restriction_row,
         _is_truthy,
+        _row_restriction_evidence,
+        _row_restriction_evidence_code,
     )
 
     lookup = scores.set_index(["peptide", "allele"])
     stats, assignments = {}, []
     for _, row in hits.iterrows():
         restriction = _exact_hla_alleles(row.get("mhc_restriction", ""))
+        is_predicted = _is_predicted_restriction_row(row)
+        ev_source = _row_restriction_evidence(row)
+        ev_code = _row_restriction_evidence_code(row)
         if _has_usable_sample_allele_set(row, allow_partial_subset=True):
             sample = _exact_hla_alleles(row.get("mhc_allele_set", ""))
+        elif is_predicted:
+            sample = set()
         else:
             sample = restriction
-        mono = _is_truthy(row.get("is_monoallelic", False)) and len(restriction) == 1
+        mono = (
+            _is_truthy(row.get("is_monoallelic", False))
+            and not is_predicted
+            and len(restriction) == 1
+        )
         if mono:
             sample = restriction
         tier = "monoallelic_ms" if mono else "sample_allele_ms"
@@ -538,6 +550,9 @@ def sample_affinity_support(hits, scores, alleles, cutoff, allow_untyped):
                     "evidence_tier": tier,
                     "sample_alleles": ";".join(sorted(sample)),
                     "affinity_nm": affinity,
+                    "restriction_evidence": ev_source,
+                    "is_predicted_restriction": bool(is_predicted),
+                    "mhc_restriction_evidence_code": ev_code,
                     **{k: row.get(k, "") for k in ("provenance_id", "assay_iri", "pmid", "source")},
                 }
             )
@@ -566,6 +581,9 @@ def sample_affinity_support(hits, scores, alleles, cutoff, allow_untyped):
             "evidence_tier",
             "sample_alleles",
             "affinity_nm",
+            "restriction_evidence",
+            "is_predicted_restriction",
+            "mhc_restriction_evidence_code",
             "provenance_id",
             "assay_iri",
             "pmid",

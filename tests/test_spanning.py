@@ -1318,6 +1318,8 @@ def test_long_format_has_one_row_per_filled_cell(monkeypatch):
         "ms_samples",
         "ms_in_cancer",
         "ms_in_healthy_tissue",
+        "ms_restriction_evidence",
+        "ms_predicted_restriction_hit_count",
         "ms_detectability_note",
         "unsafe_near_self_1mm_pct",
         "clinical_cleared_epitope",
@@ -2850,3 +2852,186 @@ def test_allele_set_completeness_gating_in_spanning_and_vaccine_inputs():
         hits, scores, ["HLA-A*02:01"], cutoff=500.0, allow_untyped=False
     )
     assert set(support_rows["peptide"]) == {"COMPPEP01", "PARTPEP01"}
+
+
+def test_predicted_restriction_re_deconvolution_in_spanning_and_vaccine_inputs():
+    """Upstream predictor-assigned MHC restrictions (hitlist#1064) are surfaced and
+    re-deconvolved with Tsarina's own predictor rather than trusted blindly."""
+    from tsarina.spanning import (
+        _build_evidence_stats,
+        _is_predicted_restriction_row,
+        _row_restriction_evidence,
+    )
+    from tsarina.vaccine_inputs import sample_affinity_support
+
+    # Curated monoallelic always overrides IEDB "Statistically inferred..." code.
+    assert not _is_predicted_restriction_row(
+        {
+            "is_monoallelic": True,
+            "is_predicted_restriction": True,
+            "mhc_restriction_evidence_code": "Statistically inferred by motif or alleles present",
+        }
+    )
+    assert (
+        _row_restriction_evidence(
+            {
+                "is_monoallelic": False,
+                "restriction_evidence": "unknown",
+                "mhc_restriction_evidence_code": "Statistically inferred by motif or alleles present",
+            }
+        )
+        == "predicted"
+    )
+    assert _is_predicted_restriction_row(
+        {
+            "is_monoallelic": False,
+            "restriction_evidence": "unknown",
+            "mhc_restriction_evidence_code": "Statistically inferred by motif or alleles present",
+        }
+    )
+
+    hits = pd.DataFrame(
+        [
+            # Upstream paper guessed HLA-A*02:01 with no sample genotype -> Tsarina
+            # re-deconvolves across the panel and assigns HLA-B*07:02 (unrestricted_ms).
+            {
+                "peptide": "PREDONLY1",
+                "mhc_restriction": "HLA-A*02:01",
+                "mhc_allele_provenance": "exact",
+                "mhc_allele_set": "",
+                "is_monoallelic": False,
+                "is_predicted_restriction": True,
+                "restriction_evidence": "predicted",
+                "mhc_restriction_evidence_code": "Statistically inferred by motif or alleles present",
+                "src_cancer": True,
+                "pmid": "201",
+                "source": "iedb",
+            },
+            # Upstream paper guessed HLA-A*02:01 via evidence code alone, but full sample
+            # genotype is known -> Tsarina re-deconvolves over sample_alleles to HLA-B*07:02.
+            {
+                "peptide": "PREDSAMP1",
+                "mhc_restriction": "HLA-A*02:01",
+                "mhc_allele_provenance": "curated_sample_typing",
+                "mhc_allele_set": "HLA-A*02:01;HLA-B*07:02",
+                "mhc_allele_set_completeness": "complete",
+                "is_monoallelic": False,
+                "restriction_evidence": "unknown",
+                "mhc_restriction_evidence_code": "Statistically inferred by motif or alleles present",
+                "src_cancer": True,
+                "pmid": "202",
+                "source": "iedb",
+            },
+            # Curated monoallelic stays monoallelic_ms even if IEDB evidence code is noisy.
+            {
+                "peptide": "MONOKEEP1",
+                "mhc_restriction": "HLA-A*02:01",
+                "mhc_allele_provenance": "exact",
+                "mhc_allele_set": "HLA-A*02:01",
+                "is_monoallelic": True,
+                "mhc_restriction_evidence_code": "Statistically inferred by motif or alleles present",
+                "src_cancer": True,
+                "pmid": "203",
+                "source": "iedb",
+            },
+        ]
+    )
+    # Tsarina's predictor says HLA-B*07:02 is clearly the best allele for PREDONLY1 & PREDSAMP1.
+    scores = pd.DataFrame(
+        [
+            {
+                "peptide": "PREDONLY1",
+                "allele": "HLA-A*02:01",
+                "presentation_percentile": 4.0,
+                "presentation_score": 0.1,
+                "affinity_nm": 2000.0,
+            },
+            {
+                "peptide": "PREDONLY1",
+                "allele": "HLA-B*07:02",
+                "presentation_percentile": 0.1,
+                "presentation_score": 0.95,
+                "affinity_nm": 30.0,
+            },
+            {
+                "peptide": "PREDSAMP1",
+                "allele": "HLA-A*02:01",
+                "presentation_percentile": 5.0,
+                "presentation_score": 0.1,
+                "affinity_nm": 2500.0,
+            },
+            {
+                "peptide": "PREDSAMP1",
+                "allele": "HLA-B*07:02",
+                "presentation_percentile": 0.15,
+                "presentation_score": 0.92,
+                "affinity_nm": 45.0,
+            },
+            {
+                "peptide": "MONOKEEP1",
+                "allele": "HLA-A*02:01",
+                "presentation_percentile": 0.2,
+                "presentation_score": 0.9,
+                "affinity_nm": 50.0,
+            },
+            {
+                "peptide": "MONOKEEP1",
+                "allele": "HLA-B*07:02",
+                "presentation_percentile": 8.0,
+                "presentation_score": 0.05,
+                "affinity_nm": 5000.0,
+            },
+        ]
+    )
+    score_lookup = {
+        (row.peptide, row.allele): float(row.presentation_percentile)
+        for row in scores.itertuples(index=False)
+    }
+    ev = _build_evidence_stats(hits, ["HLA-A*02:01", "HLA-B*07:02"], score_lookup)
+
+    assert ("PREDONLY1", "HLA-B*07:02", "unrestricted_ms") in ev
+    assert ("PREDONLY1", "HLA-A*02:01", "sample_allele_ms") not in ev
+    assert ev[("PREDONLY1", "HLA-B*07:02", "unrestricted_ms")]["ms_restriction_evidence"] == (
+        "predicted"
+    )
+    assert (
+        ev[("PREDONLY1", "HLA-B*07:02", "unrestricted_ms")]["ms_predicted_restriction_hit_count"]
+        == 1
+    )
+
+    assert ("PREDSAMP1", "HLA-B*07:02", "sample_allele_ms") in ev
+    assert (
+        ev[("PREDSAMP1", "HLA-B*07:02", "sample_allele_ms")]["ms_predicted_restriction_hit_count"]
+        == 1
+    )
+    assert ("MONOKEEP1", "HLA-A*02:01", "monoallelic_ms") in ev
+    assert ev[("MONOKEEP1", "HLA-A*02:01", "monoallelic_ms")]["ms_restriction_evidence"] == (
+        "monoallelic"
+    )
+    assert (
+        ev[("MONOKEEP1", "HLA-A*02:01", "monoallelic_ms")]["ms_predicted_restriction_hit_count"]
+        == 0
+    )
+
+    # vaccine_inputs.sample_affinity_support:
+    # With allow_untyped=False, PREDONLY1 is excluded (paper's predicted allele is NOT trusted),
+    # while PREDSAMP1 (re-scored to HLA-B*07:02 over its sample genotype) & MONOKEEP1 qualify.
+    strict_sup = sample_affinity_support(
+        hits, scores, ["HLA-A*02:01", "HLA-B*07:02"], cutoff=500.0, allow_untyped=False
+    )
+    assert set(zip(strict_sup["peptide"], strict_sup["allele"])) == {
+        ("PREDSAMP1", "HLA-B*07:02"),
+        ("MONOKEEP1", "HLA-A*02:01"),
+    }
+    assigns = strict_sup.attrs["ms_assignments"].set_index("peptide")
+    assert bool(assigns.loc["PREDSAMP1", "is_predicted_restriction"]) is True
+    assert assigns.loc["PREDSAMP1", "restriction_evidence"] == "predicted"
+    assert "Statistically inferred" in assigns.loc["PREDSAMP1", "mhc_restriction_evidence_code"]
+
+    # With allow_untyped=True, PREDONLY1 re-scores cleanly across the panel to HLA-B*07:02.
+    untyped_sup = sample_affinity_support(
+        hits, scores, ["HLA-A*02:01", "HLA-B*07:02"], cutoff=500.0, allow_untyped=True
+    )
+    assert ("PREDONLY1", "HLA-B*07:02") in set(zip(untyped_sup["peptide"], untyped_sup["allele"]))
+    pred_row = untyped_sup[untyped_sup["peptide"] == "PREDONLY1"].iloc[0]
+    assert pred_row["evidence_tier"] == "unrestricted_ms"

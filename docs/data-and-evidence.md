@@ -163,8 +163,12 @@ Hitlist 2.73+ reads hash-verified evidence packages directly through
 and full multi-modality packages). It also ships `mhc_allele_set_completeness`
 and `mhc_typing_resolution` so Tsarina excludes `pooled_or_over_diploid` cohort
 pools from individual sample-genotype support (and excludes `partial_subset`
-rows from best-of-haplotype deconvolution in `spanning_pmhc_set`), plus
-non-human bulk proteomics catalogs accessible separately from MHC elution via
+rows from best-of-haplotype deconvolution in `spanning_pmhc_set`), surfaces
+upstream MHC restriction provenance (`is_predicted_restriction`,
+`restriction_evidence`, and `mhc_restriction_evidence_code`) while
+re-deconvolving predictor-inferred IEDB restrictions with Tsarina's own
+predictor (and offering `--exclude-predicted-restriction` on `tsarina hits`),
+plus non-human bulk proteomics catalogs accessible separately from MHC elution via
 `nonhuman_bulk_proteomics_catalog()` and `load_species_bulk_proteomics()`. Pass
 a verified package path via
 `--evidence-package <dir>` on `tsarina hits`, `tsarina personalize`, `tsarina panel`,
