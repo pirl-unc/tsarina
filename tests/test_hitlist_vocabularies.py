@@ -75,6 +75,15 @@ def test_allele_set_completeness_and_typing_resolution_vocabularies():
         "unknown",
     }
 
+    from hitlist.curation import RESTRICTION_EVIDENCE_VALUES
+
+    assert set(RESTRICTION_EVIDENCE_VALUES) == {
+        "experimental",
+        "monoallelic",
+        "predicted",
+        "unknown",
+    }
+
 
 def test_coding_gene_biotypes_track_hitlist():
     """tsarina's coding universe is hitlist's, not a copy of it.

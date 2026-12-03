@@ -202,6 +202,17 @@ def build_parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
         ),
     )
     filters.add_argument(
+        "--exclude-predicted-restriction",
+        action="store_true",
+        help=(
+            "Exclude MS rows whose named MHC restriction came from upstream "
+            "computational prediction, such as is_predicted_restriction=True, "
+            "restriction_evidence='predicted', or 'Statistically inferred...' "
+            "IEDB evidence codes. Keeps mono-allelic and experimentally "
+            "restricted rows."
+        ),
+    )
+    filters.add_argument(
         "--include-binding-assays",
         action="store_true",
         help=(
@@ -486,6 +497,8 @@ def handle(args: argparse.Namespace) -> None:
             flags.append("--include-binding-assays")
         if args.mono_allelic_only:
             flags.append("--mono-allelic-only")
+        if getattr(args, "exclude_predicted_restriction", False):
+            flags.append("--exclude-predicted-restriction")
         if args.predict:
             flags.append("--predict")
         if args.format != "pmhc":
@@ -684,6 +697,12 @@ def handle(args: argparse.Namespace) -> None:
     if args.mono_allelic_only and not hits.empty and "is_monoallelic" in hits.columns:
         hits = hits[hits["is_monoallelic"]].copy()
 
+    if getattr(args, "exclude_predicted_restriction", False) and not hits.empty:
+        from .spanning import _is_predicted_restriction_row
+
+        keep_mask = [not _is_predicted_restriction_row(row) for _, row in hits.iterrows()]
+        hits = hits.loc[keep_mask].copy()
+
     if hits.empty:
         # An empty result is otherwise indistinguishable from "unknown gene" or
         # "command didn't run" — say so on stderr (output stays pipe-clean).
@@ -724,6 +743,7 @@ def handle(args: argparse.Namespace) -> None:
                 subset="peptide"
             )
             out = legacy.merge(out, on="peptide", how="inner")
+        out = _attach_pmhc_restriction_provenance(out, hits)
         out = _annotate_pmhc_attribution(out, args.allele)
         out = _sort_pmhc_by_evidence(out)
     elif args.format in ("refs", "table"):
@@ -736,6 +756,7 @@ def handle(args: argparse.Namespace) -> None:
                 subset="peptide"
             )
             out = legacy.merge(out, on="peptide", how="inner")
+        out = _attach_pmhc_restriction_provenance(out, hits)
         out = _annotate_pmhc_attribution(out, args.allele)
         out = _sort_pmhc_by_evidence(out)
     else:
@@ -825,10 +846,73 @@ def handle(args: argparse.Namespace) -> None:
     _write(args.output, out)
 
 
+def _attach_pmhc_restriction_provenance(out: pd.DataFrame, hits: pd.DataFrame) -> pd.DataFrame:
+    """Attach per-pMHC restriction-evidence summaries from *hits* onto *out*."""
+    if (
+        out.empty
+        or hits.empty
+        or "peptide" not in out.columns
+        or "mhc_restriction" not in out.columns
+        or "peptide" not in hits.columns
+        or "mhc_restriction" not in hits.columns
+    ):
+        return out
+
+    has_provenance_cols = bool(
+        {
+            "restriction_evidence",
+            "is_predicted_restriction",
+            "mhc_restriction_evidence_code",
+            "restriction_evidence_code",
+        }
+        & set(hits.columns)
+    )
+    if not has_provenance_cols:
+        return out
+
+    from .spanning import (
+        _is_predicted_restriction_row,
+        _row_restriction_evidence,
+        _row_restriction_evidence_code,
+    )
+
+    ev_by_key: dict[tuple[str, str], set[str]] = {}
+    pred_count_by_key: dict[tuple[str, str], int] = {}
+    code_by_key: dict[tuple[str, str], set[str]] = {}
+    any_codes = False
+
+    for _, row in hits.iterrows():
+        pep = str(row.get("peptide") or "").strip()
+        mhc = str(row.get("mhc_restriction") or "").strip()
+        if not pep:
+            continue
+        key = (pep, mhc)
+        ev = _row_restriction_evidence(row)
+        if ev:
+            ev_by_key.setdefault(key, set()).add(ev)
+        if _is_predicted_restriction_row(row):
+            pred_count_by_key[key] = pred_count_by_key.get(key, 0) + 1
+        code = _row_restriction_evidence_code(row)
+        if code:
+            any_codes = True
+            code_by_key.setdefault(key, set()).add(code)
+
+    result = out.copy()
+    keys = [
+        (str(p or "").strip(), str(m or "").strip())
+        for p, m in zip(result["peptide"], result["mhc_restriction"])
+    ]
+    result["ms_pmhc_restriction_evidence"] = [";".join(sorted(ev_by_key.get(k, ()))) for k in keys]
+    result["ms_pmhc_predicted_hit_count"] = [int(pred_count_by_key.get(k, 0)) for k in keys]
+    if any_codes:
+        result["ms_pmhc_evidence_codes"] = [";".join(sorted(code_by_key.get(k, ()))) for k in keys]
+    return result
+
+
 def _sort_pmhc_by_evidence(df: pd.DataFrame) -> pd.DataFrame:
     """Order per-pMHC rows by evidence strength (#241): exact single-allele
-    before multi-allelic donor sets, then monoallelic evidence, PMID/ref count,
-    and hit count."""
+    before multi-allelic donor sets, then monoallelic evidence, experimental
+    before upstream-predicted-only restrictions, PMID/ref count, and hit count."""
     if df.empty or "mhc_restriction" not in df.columns:
         return df
     import pandas as pd
@@ -842,6 +926,13 @@ def _sort_pmhc_by_evidence(df: pd.DataFrame) -> pd.DataFrame:
     else:
         mono = pd.Series(False, index=out.index)
     out["_mono_rank"] = (~mono).astype(int)
+    if "ms_pmhc_predicted_hit_count" in out.columns and "ms_pmhc_hit_count" in out.columns:
+        pred_hits = pd.to_numeric(out["ms_pmhc_predicted_hit_count"], errors="coerce").fillna(0)
+        tot_hits = pd.to_numeric(out["ms_pmhc_hit_count"], errors="coerce").fillna(0)
+        pred_only = (pred_hits > 0) & (pred_hits >= tot_hits) & (~mono)
+        out["_pred_rank"] = pred_only.astype(int)
+    else:
+        out["_pred_rank"] = 0
     pmid_col = (
         "ms_pmhc_pmid_count"
         if "ms_pmhc_pmid_count" in out.columns
@@ -859,38 +950,54 @@ def _sort_pmhc_by_evidence(df: pd.DataFrame) -> pd.DataFrame:
         if "ms_pmhc_hit_count" in out.columns
         else 0
     )
-    sort_cols = ["_is_donor_set", "_mono_rank", "_pmid_rank", "_hit_rank"]
+    sort_cols = ["_is_donor_set", "_mono_rank", "_pred_rank", "_pmid_rank", "_hit_rank"]
     if "peptide" in out.columns:
         sort_cols.append("peptide")
     sort_cols.append("mhc_restriction")
     out = out.sort_values(sort_cols, kind="mergesort").drop(
-        columns=["_is_donor_set", "_mono_rank", "_pmid_rank", "_hit_rank"]
+        columns=["_is_donor_set", "_mono_rank", "_pred_rank", "_pmid_rank", "_hit_rank"]
     )
     return out.reset_index(drop=True)
 
 
 def _annotate_pmhc_attribution(df: pd.DataFrame, requested_alleles: list[str]) -> pd.DataFrame:
-    """Tag per-pMHC rows with exact vs donor-set attribution when --allele is given (#241)."""
+    """Tag per-pMHC rows with exact vs donor-set vs predicted attribution when --allele is given (#241)."""
     if df.empty or not requested_alleles or "mhc_restriction" not in df.columns:
         return df
+    import pandas as pd
+
     from .mhc import normalize_mhc_restriction_set
 
     wanted = normalize_mhc_restriction_set(requested_alleles)
     out = df.copy()
 
-    def _classify(restriction: object) -> str:
-        text = str(restriction or "").strip()
+    def _classify_row(row: pd.Series) -> str:
+        text = str(row.get("mhc_restriction") or "").strip()
         if not text:
             return "other_mhc_only"
         tokens = [tok.strip() for tok in text.split(";") if tok.strip()]
         normalized = normalize_mhc_restriction_set(tokens)
         if not (normalized & wanted):
             return "other_mhc_only"
+        pred_hits = row.get("ms_pmhc_predicted_hit_count", 0)
+        tot_hits = row.get("ms_pmhc_hit_count", 0)
+        has_mono = bool(row.get("ms_pmhc_has_mono_evidence", False)) or (
+            pd.notna(row.get("ms_pmhc_mono_hit_count"))
+            and int(row.get("ms_pmhc_mono_hit_count") or 0) > 0
+        )
+        if (
+            not has_mono
+            and pd.notna(pred_hits)
+            and pd.notna(tot_hits)
+            and int(tot_hits) > 0
+            and int(pred_hits) >= int(tot_hits)
+        ):
+            return "predicted_restriction"
         if len(tokens) == 1:
             return "exact_requested_mhc"
         return "donor_set_ambiguous"
 
-    out["ms_attribution_tier"] = out["mhc_restriction"].map(_classify)
+    out["ms_attribution_tier"] = [_classify_row(row) for _, row in out.iterrows()]
     return out
 
 
@@ -914,7 +1021,14 @@ def _format_hits_table(df: pd.DataFrame) -> str:
     attr_short = {
         "exact_requested_mhc": "exact",
         "donor_set_ambiguous": "donor_set",
+        "predicted_restriction": "predicted",
         "other_mhc_only": "other_mhc",
+    }
+    ev_short = {
+        "monoallelic": "mono",
+        "experimental": "exp",
+        "predicted": "pred",
+        "unknown": "unk",
     }
 
     def _safety(row: pd.Series) -> str:
@@ -935,12 +1049,17 @@ def _format_hits_table(df: pd.DataFrame) -> str:
         return "unclassified"
 
     has_attr = "ms_attribution_tier" in df.columns
+    has_ev = "ms_pmhc_restriction_evidence" in df.columns and bool(
+        df["ms_pmhc_restriction_evidence"].fillna("").astype(str).str.strip().ne("").any()
+    )
     has_safety = bool({"ms_pmhc_in_cancer", "ms_pmhc_in_healthy_tissue"} & set(df.columns))
     has_predict = "presentation_percentile" in df.columns
 
     headers = ["peptide", "genes", "mhc_restriction"]
     if has_attr:
         headers.append("ms_attr")
+    if has_ev:
+        headers.append("ev")
     headers.extend(["hits", "pmids", "mono"])
     if has_safety:
         headers.append("ms_safety")
@@ -971,6 +1090,10 @@ def _format_hits_table(df: pd.DataFrame) -> str:
         if has_attr:
             raw_attr = str(row.get("ms_attribution_tier") or "")
             entry.append(attr_short.get(raw_attr, raw_attr))
+        if has_ev:
+            raw_ev = str(row.get("ms_pmhc_restriction_evidence") or "").strip()
+            ev_tokens = [ev_short.get(t.strip(), t.strip()) for t in raw_ev.split(";") if t.strip()]
+            entry.append(";".join(ev_tokens))
         entry.extend(
             [
                 str(int(row.get("ms_pmhc_hit_count") or 0)),

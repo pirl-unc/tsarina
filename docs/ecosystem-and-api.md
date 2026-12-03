@@ -45,7 +45,7 @@ PIRL / OpenVax stack.
 | `tsarina data {available,list,fetch,preflight,register,info,path,remove}` | Manage IEDB, CEDAR, viral proteomes, and mirrored datasets (`--grouped` / `--category` supported on `available`) |
 | `tsarina build mhc-bundle` | Build or refresh the local Hitlist MHC bundle index (alias: `observations`) |
 | `tsarina personalize` | Prioritize CTA, fusion, mutant, and viral pMHCs for one patient (human, mouse, or dog, optional `--sex`) |
-| `tsarina hits` | Inspect public MS hits or `--healthy-tissue` safety screens for a gene or UniProt ID |
+| `tsarina hits` | Inspect public MS hits (with restriction-evidence provenance and `--exclude-predicted-restriction`) or `--healthy-tissue` safety screens for a gene or UniProt ID |
 | `tsarina panel` | Build a CTA × HLA pMHC matrix with evidence tiers, MS safety flags, and population coverage |
 | `tsarina vaccine` / `tsarina vaccine-report` | Design a shared CTA vaccine construct and render an interactive report website |
 

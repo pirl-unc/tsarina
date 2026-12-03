@@ -737,3 +737,73 @@ def test_hits_pmhc_sorts_exact_monoallelic_ahead_of_donor_sets_and_formats_table
     assert agg.iloc[0]["ms_alleles"] == "HLA-A*02:01;HLA-B*07:02"
     assert agg.iloc[0]["ms_exact_alleles"] == "HLA-A*02:01"
     assert "HLA-A*02:01;HLA-B*07:02" in agg.iloc[0]["ms_restriction_sets"]
+
+
+def test_hits_surfaces_and_filters_predicted_restrictions(monkeypatch, capsys):
+    """tsarina hits surfaces restriction_evidence/evidence codes, ranks experimental
+    ahead of predicted-only restrictions, and filters with --exclude-predicted-restriction."""
+    from tsarina import cli_hits
+
+    raw = pd.DataFrame(
+        [
+            {
+                "peptide": "EXPPEPT01",
+                "gene_names": "PRAME",
+                "mhc_restriction": "HLA-A*02:01",
+                "is_monoallelic": True,
+                "is_predicted_restriction": False,
+                "restriction_evidence": "monoallelic",
+                "mhc_restriction_evidence_code": "Single allele present",
+                "pmid": "30000001",
+                "src_cancer": True,
+                "src_healthy_tissue": False,
+            },
+            {
+                "peptide": "PREDPEP01",
+                "gene_names": "PRAME",
+                "mhc_restriction": "HLA-A*02:01",
+                "is_monoallelic": False,
+                "is_predicted_restriction": True,
+                "restriction_evidence": "predicted",
+                "mhc_restriction_evidence_code": "Statistically inferred by motif or alleles present",
+                "pmid": "30000002",
+                "src_cancer": True,
+                "src_healthy_tissue": False,
+            },
+        ]
+    )
+
+    monkeypatch.setattr("tsarina.indexing.ensure_index_built", lambda **kw: None)
+    monkeypatch.setattr("hitlist.load_mhc_elution", lambda **kw: raw.copy())
+
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest="command")
+    cli_hits.build_parser(sub)
+    args_table = parser.parse_args(
+        ["hits", "--gene", "PRAME", "--allele", "HLA-A*02:01", "--format", "table"]
+    )
+    cli_hits.handle(args_table)
+    table_out = capsys.readouterr().out
+    assert "ev" in table_out
+    assert "mono" in table_out and "pred" in table_out
+    assert "exact" in table_out and "predicted" in table_out
+    assert table_out.index("EXPPEPT01") < table_out.index("PREDPEP01")
+
+    args_csv = parser.parse_args(
+        [
+            "hits",
+            "--gene",
+            "PRAME",
+            "--allele",
+            "HLA-A*02:01",
+            "--exclude-predicted-restriction",
+            "--format",
+            "pmhc",
+        ]
+    )
+    cli_hits.handle(args_csv)
+    csv_out = capsys.readouterr().out
+    assert "EXPPEPT01" in csv_out
+    assert "PREDPEP01" not in csv_out
+    assert "ms_pmhc_restriction_evidence" in csv_out
+    assert "ms_pmhc_evidence_codes" in csv_out
