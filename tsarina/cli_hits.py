@@ -114,7 +114,7 @@ def build_parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
             "resolution / MHC class.  Output includes semicolon-joined "
             "gene_names / gene_ids / protein_ids so paralogous attribution "
             "is preserved (e.g. MAGE family peptides).  Build the index once "
-            "with `tsarina build observations` — it auto-builds on first use otherwise."
+            "with `tsarina build mhc-bundle` — it auto-builds on first use otherwise."
         ),
     )
     target_group = p.add_argument_group("Target protein")
@@ -380,7 +380,7 @@ def _require_annotation_column(hits: pd.DataFrame, column: str, flag: str) -> No
         raise ValueError(
             f"{flag} needs hitlist's `{column}` column, which this observations "
             "index does not carry. Rebuild it with "
-            "`tsarina build observations --force`."
+            "`tsarina build mhc-bundle --force`."
         )
 
 

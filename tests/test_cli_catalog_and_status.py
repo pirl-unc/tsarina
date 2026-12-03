@@ -162,9 +162,35 @@ def test_top_level_headline_exports_are_available_and_in_all():
         "VaccineConfig",
         "CTA_selection_coverage",
         "discover_mutant_ligands",
+        "nonhuman_bulk_proteomics_catalog",
+        "load_species_bulk_proteomics",
     ):
         assert name in tsarina.__all__
         assert hasattr(tsarina, name)
+
+
+def test_build_mhc_bundle_and_observations_alias_cli(monkeypatch, capsys, tmp_path):
+    from tsarina.cli import main
+
+    calls: list[dict] = []
+
+    def _fake_ensure(*, force=False, verbose=True, report_current=False):
+        calls.append({"force": force, "verbose": verbose, "report_current": report_current})
+        return tmp_path / "mhc_ligand_ms_observations.parquet"
+
+    monkeypatch.setattr("tsarina.indexing.ensure_index_built", _fake_ensure)
+
+    monkeypatch.setattr("sys.argv", ["tsarina", "build", "mhc-bundle", "--force"])
+    main()
+    out1 = capsys.readouterr().out
+    assert "MHC bundle index:" in out1
+    assert calls[-1] == {"force": True, "verbose": True, "report_current": True}
+
+    monkeypatch.setattr("sys.argv", ["tsarina", "build", "observations"])
+    main()
+    out2 = capsys.readouterr().out
+    assert "MHC bundle index:" in out2
+    assert calls[-1] == {"force": False, "verbose": True, "report_current": True}
 
 
 def test_catalog_mutations_discover_and_targeted_cli(monkeypatch, capsys):

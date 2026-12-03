@@ -29,7 +29,7 @@ PIRL / OpenVax stack.
 | Package | Role in the stack | What Tsarina reads from it |
 |---|---|---|
 | [oncoref](https://github.com/pirl-unc/oncoref) | Single authority for gene-level cancer specificity | Evaluated human, mouse & dog `CTA_selection`, 4-way sex-restricted eligibility (`CTA-M`/`F`/`MF`/`P` & `RA-*-only`), clinical clearance, 1-mm near-self coverage, proteoform groups, 188 curated cancer fusions, TCGA/HPA/GLOBOCAN burden |
-| [hitlist](https://github.com/pirl-unc/hitlist) | Public immunopeptidomics MS curation & indexing | Explicit per-assay loaders (`load_mhc_elution`, `load_mhc_binding`, `load_other_mhc_assays`, `load_all_evidence(..., modalities=..., attach_genes=...)`), verified packages (`verify_package`), canonical organ/vital-organ & sex-reproductive taxonomy, restriction-aware attribution (`attribute_peptides`), MS equivalence sets & NGLY1/PTM dispositions, endogenous vs. engineered antigen provenance, CEDAR MS mutation claims, and isobaric-I/L-aware `find_mutant_ligands` |
+| [hitlist](https://github.com/pirl-unc/hitlist) | Public immunopeptidomics MS curation & indexing | Explicit per-assay loaders (`load_mhc_elution`, `load_mhc_binding`, `load_other_mhc_assays`, `load_bulk_proteomics`, `load_all_evidence(..., modalities=..., attach_genes=...)`), verified packages (`verify_package`), canonical organ/vital-organ & sex-reproductive taxonomy, restriction-aware attribution (`attribute_peptides`), `mhc_allele_set_completeness` & `mhc_typing_resolution` quality gating, MS equivalence sets & NGLY1/PTM dispositions, non-human bulk proteomics catalogs, endogenous vs. engineered antigen provenance, CEDAR MS mutation claims, and isobaric-I/L-aware `find_mutant_ligands` |
 | [pyensembl](https://github.com/openvax/pyensembl) | Ensembl reference proteomes & species registry | Human (Ensembl 112), mouse (Ensembl 115), and dog (Ensembl 98, CanFam3.1) coding sequences for peptide enumeration and self-proteome exclusivity screening |
 | [orfdata](https://github.com/openvax/orfdata) *(optional)* | Viral ORF & GDC reference collections | Three offline IARC GDC oncogenic viral subsets (`cancer-associated` 37, `cancer-causing` 20, `cancer-integrated-driver` 15) and spliced RefSeq viral CDSs (e.g. HPV16 `E1^E4`, `E6*`) |
 | [mhcgnomes](https://github.com/openvax/mhcgnomes) | MHC nomenclature & ontology | Canonical parsing of HLA, H-2, and DLA alleles, serotypes, donor sets, and species validation |
@@ -43,7 +43,7 @@ PIRL / OpenVax stack.
 | `tsarina status` | Read-only check of package versions, OncoRef policy, Hitlist index/EvidenceStore, Ensembl caches, and MHCflurry weights |
 | `tsarina catalog {ctas,panels,mutations,fusions,viruses}` | Browse built-in CTA (human/mouse/dog, optional `--sex`), HLA panel, hotspot mutation, OncoRef fusion, and viral catalogs |
 | `tsarina data {available,list,fetch,preflight,register,info,path,remove}` | Manage IEDB, CEDAR, viral proteomes, and mirrored datasets (`--grouped` / `--category` supported on `available`) |
-| `tsarina build observations` | Build or refresh the local Hitlist observations index |
+| `tsarina build mhc-bundle` | Build or refresh the local Hitlist MHC bundle index (alias: `observations`) |
 | `tsarina personalize` | Prioritize CTA, fusion, mutant, and viral pMHCs for one patient (human, mouse, or dog, optional `--sex`) |
 | `tsarina hits` | Inspect public MS hits or `--healthy-tissue` safety screens for a gene or UniProt ID |
 | `tsarina panel` | Build a CTA × HLA pMHC matrix with evidence tiers, MS safety flags, and population coverage |

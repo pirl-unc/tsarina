@@ -118,6 +118,10 @@ def _stub_gene_ms_evidence(**kwargs) -> pd.DataFrame:
 @pytest.fixture(autouse=True)
 def _stub_pipeline(monkeypatch):
     """Wire stubs for every upstream call spanning_pmhc_set makes."""
+    # Ensure tsarina.evidence binds the real cta_dataframe before monkeypatching
+    # tsarina.loader.cta_dataframe so tests calling CTA_evidence() stay order-independent.
+    import tsarina.evidence  # noqa: F401
+
     monkeypatch.setattr(
         "tsarina.peptides.cta_exclusive_peptides",
         lambda **kw: _stub_peptides(),
@@ -2732,3 +2736,117 @@ def test_panel_deduplicates_ms_alleles_and_formats_ms_safety(monkeypatch):
     rendered = format_panel_table(long)
     assert "MS safety" in rendered
     assert "cancer+healthy!" in rendered
+
+
+def test_allele_set_completeness_gating_in_spanning_and_vaccine_inputs():
+    """hitlist>=2.71 completeness gating: cohort pools never enter sample-genotype support,
+    and partial_subset is excluded from best-of-haplotype deconvolution in spanning_pmhc_set."""
+    from tsarina.spanning import _build_evidence_stats, _has_usable_sample_allele_set
+    from tsarina.vaccine_inputs import sample_affinity_support
+
+    # Helper truth table
+    assert _has_usable_sample_allele_set(
+        {"mhc_allele_provenance": "sample_allele_match", "mhc_allele_set_completeness": "complete"}
+    )
+    assert _has_usable_sample_allele_set(
+        {
+            "mhc_allele_provenance": "sample_allele_match",
+            "mhc_allele_set_completeness": "partial_unresolved_tokens",
+        }
+    )
+    assert not _has_usable_sample_allele_set(
+        {
+            "mhc_allele_provenance": "sample_allele_match",
+            "mhc_allele_set_completeness": "pooled_or_over_diploid",
+        }
+    )
+    assert not _has_usable_sample_allele_set(
+        {
+            "mhc_allele_provenance": "sample_allele_match",
+            "mhc_bag_completeness": "study_pool_over_diploid",
+        }
+    )
+    assert not _has_usable_sample_allele_set(
+        {
+            "mhc_allele_provenance": "curated_sample_typing",
+            "mhc_allele_set_completeness": "partial_subset",
+        },
+        allow_partial_subset=False,
+    )
+    assert _has_usable_sample_allele_set(
+        {
+            "mhc_allele_provenance": "curated_sample_typing",
+            "mhc_allele_set_completeness": "partial_subset",
+        },
+        allow_partial_subset=True,
+    )
+
+    hits = pd.DataFrame(
+        [
+            {
+                "peptide": "POOLPEP01",
+                "mhc_restriction": "HLA class I",
+                "allele_resolution": "class_only",
+                "mhc_allele_provenance": "sample_allele_match",
+                "mhc_allele_set": "HLA-A*02:01;HLA-A*01:01;HLA-A*03:01",
+                "mhc_allele_set_completeness": "pooled_or_over_diploid",
+                "is_monoallelic": False,
+                "src_cancer": True,
+                "pmid": "101",
+                "source": "iedb",
+            },
+            {
+                "peptide": "PARTPEP01",
+                "mhc_restriction": "HLA class I",
+                "allele_resolution": "class_only",
+                "mhc_allele_provenance": "curated_sample_typing",
+                "mhc_allele_set": "HLA-A*02:01",
+                "mhc_allele_set_completeness": "partial_subset",
+                "is_monoallelic": False,
+                "src_cancer": True,
+                "pmid": "102",
+                "source": "iedb",
+            },
+            {
+                "peptide": "COMPPEP01",
+                "mhc_restriction": "HLA class I",
+                "allele_resolution": "class_only",
+                "mhc_allele_provenance": "curated_sample_typing",
+                "mhc_allele_set": "HLA-A*02:01;HLA-B*07:02",
+                "mhc_allele_set_completeness": "complete",
+                "is_monoallelic": False,
+                "src_cancer": True,
+                "pmid": "103",
+                "source": "iedb",
+            },
+        ]
+    )
+    scores = pd.DataFrame(
+        [
+            {
+                "peptide": pep,
+                "allele": allele,
+                "presentation_percentile": 0.2 if allele == "HLA-A*02:01" else 5.0,
+                "presentation_score": 0.9 if allele == "HLA-A*02:01" else 0.1,
+                "affinity_nm": 40.0 if allele == "HLA-A*02:01" else 1500.0,
+            }
+            for pep in ("POOLPEP01", "PARTPEP01", "COMPPEP01")
+            for allele in ("HLA-A*02:01", "HLA-B*07:02")
+        ]
+    )
+    score_lookup = {
+        (row.peptide, row.allele): float(row.presentation_percentile)
+        for row in scores.itertuples(index=False)
+    }
+    ev = _build_evidence_stats(hits, ["HLA-A*02:01"], score_lookup)
+    tiers_by_pep = {pep: tier for (pep, _allele, tier) in ev}
+    assert tiers_by_pep["COMPPEP01"] == "sample_allele_ms"
+    assert tiers_by_pep["POOLPEP01"] == "unrestricted_ms"
+    assert tiers_by_pep["PARTPEP01"] == "unrestricted_ms"
+
+    # In vaccine_inputs.sample_affinity_support (allow_untyped=False):
+    # pooled_or_over_diploid is excluded, while complete and partial_subset qualify.
+    support_rows = sample_affinity_support(
+        hits, scores, ["HLA-A*02:01"], cutoff=500.0, allow_untyped=False
+    )
+    assert set(support_rows["peptide"]) == {"COMPPEP01", "PARTPEP01"}

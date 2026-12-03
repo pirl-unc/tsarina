@@ -128,17 +128,19 @@ tsarina data info iedb
 tsarina data path iedb
 ```
 
-Build the normalized observations index once:
+Build the normalized Hitlist MHC bundle index once:
 
 ```bash
-tsarina build observations
+tsarina build mhc-bundle
 ```
+
+(`tsarina build observations` remains available as a backward-compatible alias.)
 
 The index is built automatically on first use if needed. Rebuild it after
 replacing an input export:
 
 ```bash
-tsarina build observations --force
+tsarina build mhc-bundle --force
 ```
 
 Hitlist validates index freshness before each query. It compares the stored
@@ -154,11 +156,17 @@ needs the sources to fingerprint — so it is used as found.
 
 ### Verified Hitlist 2.x packages
 
-Hitlist 2.66+ reads hash-verified evidence packages directly through
+Hitlist 2.73+ reads hash-verified evidence packages directly through
 `hitlist.verify_package()` and `hitlist.load_mhc_elution(..., package=...)` /
 `hitlist.load_all_evidence(..., modalities=..., attach_genes=True, package=...)`
 (covering both standalone MHC packages written by `write_mhc_evidence_package()`
-and full multi-modality packages). Pass a verified package path via
+and full multi-modality packages). It also ships `mhc_allele_set_completeness`
+and `mhc_typing_resolution` so Tsarina excludes `pooled_or_over_diploid` cohort
+pools from individual sample-genotype support (and excludes `partial_subset`
+rows from best-of-haplotype deconvolution in `spanning_pmhc_set`), plus
+non-human bulk proteomics catalogs accessible separately from MHC elution via
+`nonhuman_bulk_proteomics_catalog()` and `load_species_bulk_proteomics()`. Pass
+a verified package path via
 `--evidence-package <dir>` on `tsarina hits`, `tsarina personalize`, `tsarina panel`,
 or `tsarina catalog mutations`, via `evidence_package=...` in the Python API
 (`load_ms_evidence`, `load_public_ms_hits`, `cta_healthy_tissue_ms_hits`,

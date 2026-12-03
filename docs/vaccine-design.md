@@ -18,7 +18,7 @@ pip install 'tsarina[vaccine]'
 pyensembl install --release 112 --species human
 mhcflurry downloads fetch models_class1_presentation
 
-# Register MS data via tsarina data; build with tsarina build observations.
+# Register MS data via tsarina data; build with tsarina build mhc-bundle.
 tsarina vaccine --top-k 10 --cta-definition current --auto-fetch \
   --panel global54_abc --vaccine-type mrna \
   --include-utrs --utr-5p HBB --utr-3p HBB_FI --poly-a-length 120 \

@@ -213,7 +213,7 @@ def format_status(status: dict[str, object]) -> str:
         rows_str = f"{int(rows):,} rows" if rows is not None else "built"
         obs_str = f"ready ({rows_str}, artifact v{hitlist_info['observations_artifact_version']})"
     else:
-        obs_str = "not built (run `tsarina build observations`)"
+        obs_str = "not built (run `tsarina build mhc-bundle`)"
 
     reg = hitlist_info["registered_datasets"]
     reg_sym = hitlist_info.get("registered_symlink_status", {})

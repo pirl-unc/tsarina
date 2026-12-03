@@ -46,6 +46,36 @@ def test_sample_narrowed_provenances_partition_hitlist_vocabulary():
     )
 
 
+def test_allele_set_completeness_and_typing_resolution_vocabularies():
+    """Pin hitlist>=2.71 completeness and typing-resolution taxonomies (#1053/#1055)."""
+    from hitlist.mhc_genotypes import (
+        MHC_ALLELE_SET_COMPLETENESS_VALUES,
+        MHC_TYPING_RESOLUTION_VALUES,
+    )
+
+    from tsarina.spanning import (
+        _INCOMPLETE_DECONVOLUTION_COMPLETENESS,
+        _NON_SAMPLE_GENOTYPE_COMPLETENESS,
+    )
+
+    usable_for_deconvolution = {"complete", "partial_unresolved_tokens"}
+    assert not (usable_for_deconvolution & _INCOMPLETE_DECONVOLUTION_COMPLETENESS)
+    assert set(MHC_ALLELE_SET_COMPLETENESS_VALUES) <= (
+        usable_for_deconvolution | _INCOMPLETE_DECONVOLUTION_COMPLETENESS
+    )
+    assert "pooled_or_over_diploid" in _NON_SAMPLE_GENOTYPE_COMPLETENESS
+    assert "partial_subset" in _INCOMPLETE_DECONVOLUTION_COMPLETENESS
+    assert "partial_subset" not in _NON_SAMPLE_GENOTYPE_COMPLETENESS
+    assert set(MHC_TYPING_RESOLUTION_VALUES) == {
+        "single_allele",
+        "multi_allele",
+        "serotype_only",
+        "locus_only",
+        "class_only",
+        "unknown",
+    }
+
+
 def test_coding_gene_biotypes_track_hitlist():
     """tsarina's coding universe is hitlist's, not a copy of it.
 

@@ -501,10 +501,10 @@ def sample_affinity_support(hits, scores, alleles, cutoff, allow_untyped):
     used. Study-wide allele pools are not individual sample genotypes.
     """
     from .spanning import (
-        _SAMPLE_NARROWED_PROVENANCES,
         _add_evidence,
         _exact_hla_alleles,
         _finalize_evidence_bucket,
+        _has_usable_sample_allele_set,
         _is_truthy,
     )
 
@@ -512,7 +512,7 @@ def sample_affinity_support(hits, scores, alleles, cutoff, allow_untyped):
     stats, assignments = {}, []
     for _, row in hits.iterrows():
         restriction = _exact_hla_alleles(row.get("mhc_restriction", ""))
-        if row.get("mhc_allele_provenance", "") in _SAMPLE_NARROWED_PROVENANCES:
+        if _has_usable_sample_allele_set(row, allow_partial_subset=True):
             sample = _exact_hla_alleles(row.get("mhc_allele_set", ""))
         else:
             sample = restriction
