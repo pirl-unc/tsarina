@@ -2339,8 +2339,9 @@ def _build_evidence_stats(
     - Serotype/locus-specific restrictions (e.g. ``HLA-A2``) never fall into
       ``unrestricted_ms``; peptides with allele-specific MS anywhere in ``hits``
       do not leak untyped class-level rows onto unrelated alleles; and
-      genuinely untyped ``unrestricted_ms`` peptides deconvolve to their
-      best-presenting allele(s) in ``allele_list`` (tsarina#238).
+      genuinely untyped ``unrestricted_ms`` peptides attest to endogenous
+      antigen processing and remain eligible for any requested panel allele that
+      crosses ``unrestricted_ms_max_percentile`` in ``_candidate_rows``.
     """
     stats: dict[tuple[str, str | None, str], dict[str, object]] = {}
     if hits.empty or "peptide" not in hits.columns:
@@ -2402,16 +2403,14 @@ def _build_evidence_stats(
             _add_evidence(stats, (peptide, None, "unrestricted_ms"), row)
 
     # Suppress unrestricted_ms for peptides that already have allele-specific MS
-    # anywhere in hits, and deconvolve remaining unrestricted_ms across the panel.
+    # anywhere in hits. Remaining untyped class-I MS peptides attest to
+    # endogenous antigen processing and stay keyed as (peptide, None, "unrestricted_ms")
+    # so _candidate_rows admits any requested panel allele crossing the
+    # unrestricted_ms presentation-percentile threshold.
     unrestricted_keys = [key for key in stats if key[2] == "unrestricted_ms" and key[1] is None]
     for key in unrestricted_keys:
-        bucket = stats.pop(key)
-        peptide = key[0]
-        if peptide in typed_ms_peptides:
-            continue
-        for allele in allele_list:
-            if _is_best_deconvolved_allele(peptide, allele, panel_alleles, score_lookup):
-                stats[(peptide, allele, "unrestricted_ms")] = bucket
+        if key[0] in typed_ms_peptides:
+            stats.pop(key, None)
 
     # Accumulate allele-consistent sample_allele_ms observations onto monoallelic_ms
     # buckets so monoallelic confirmation never shrinks source/hit/PMID counts.
