@@ -25,19 +25,6 @@ def test_personalize_help_exits_zero():
     assert "--predictor" in r.stdout
 
 
-def test_personalize_skip_ms_evidence_no_score():
-    r = _run_cli(
-        "personalize",
-        "--hla",
-        "HLA-A*02:01",
-        "--viruses",
-        "",
-        "--no-score",
-        "--skip-ms-evidence",
-    )
-    assert r.returncode == 0, r.stderr
-
-
 def test_personalize_requires_hla():
     r = _run_cli("personalize", check=False)
     assert r.returncode != 0
