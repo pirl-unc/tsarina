@@ -70,6 +70,10 @@ jobs:
         run: |
           ruff format --check tsarina tests scripts/develop.py scripts/analyze_vaccine_tradeoffs.py scripts/fetch_docs_data.py scripts/regenerate_gene_ms_safety_evidence.py examples/cta_vaccine_demo.py
 
+      - name: Type-check with ty
+        run: |
+          ty check --error-on-warning --python "$(python -c 'import sys; print(sys.executable)')" tsarina
+
   test:
     runs-on: ubuntu-latest
     strategy:

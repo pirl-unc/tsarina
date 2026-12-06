@@ -294,7 +294,10 @@ def rank_proteoforms(inputs: VaccineInputs):
         if len(counts) != 1:
             raise ValueError(f"Inconsistent sample denominators for {code}")
         totals[code] = int(counts[0])
-    lookup = prevalence.set_index(["proteoform_key", "cancer_code"])
+    lookup_map: dict[tuple[object, object], float] = {
+        (k, c): float(v) if pd.notna(v) else float("nan")
+        for k, c, v in zip(prevalence["proteoform_key"], prevalence["cancer_code"], values)
+    }
     ranked, detailed, summaries = [], [], []
     for members in grouped.values():
         keys = {inputs.gene_keys[p.gene_id] for p in members}
@@ -319,11 +322,10 @@ def rank_proteoforms(inputs: VaccineInputs):
             total = sum(totals.get(c, 0) for c in codes)
             weighted, measured = 0.0, 0
             for code in codes:
-                loc = (key, code)
-                value = lookup.loc[loc, "prevalence_p95"] if loc in lookup.index else float("nan")
+                value = lookup_map.get((key, code), float("nan"))
                 n = totals.get(code, 0)
                 if pd.notna(value):
-                    weighted += float(value) * n
+                    weighted += value * n
                     measured += n
                 detailed.append(
                     {
@@ -673,6 +675,8 @@ def panel_ms_support(
         {"monoallelic_ms": 2.0, "sample_allele_ms": 1.0, "unrestricted_ms": 0.5},
         False,
     )
-    result = result.drop(columns=[c for c in result if c.startswith("_")]).reset_index(drop=True)
+    result = result.drop(
+        columns=[c for c in result.columns if isinstance(c, str) and c.startswith("_")]
+    ).reset_index(drop=True)
     result.attrs.update(attrs)
     return result

@@ -141,7 +141,7 @@ def _human_target_selection() -> pd.DataFrame:
     raw["entity_kind"] = "protein_group"
     raw["label"] = raw["protein_group_label"]
     raw["gene_ids"] = gene_ids_col
-    raw["gene_identities"] = gene_identities_col
+    raw["gene_identities"] = pd.Series(gene_identities_col, index=raw.index, dtype=object)
     raw["identity_status"] = identity_status_col
     raw["policy_id"] = raw["policy"]
     raw["reference_id"] = reference_id
@@ -623,7 +623,7 @@ def _selection_representative_transcripts_for_species(
                 if tid and tid not in preferred:
                     preferred.append(tid)
             if preferred:
-                mapping[row.Ensembl_Gene_ID] = tuple(preferred)
+                mapping[str(row.Ensembl_Gene_ID)] = tuple(preferred)
         return mapping
 
     raw = _nonhuman_target_selection(species_key)
@@ -724,11 +724,14 @@ def selection_proteoform_groups() -> dict[str, tuple[str, ...]]:
 
 @lru_cache(maxsize=1)
 def _identity_aliases():
-    symbols, synonyms = {}, {}
-    for row in _selection_gene_table().itertuples(index=False):
-        symbols[row.Symbol.casefold()] = row.Symbol
-        for synonym in row.selection_synonyms:
-            synonyms.setdefault(synonym.casefold(), set()).add(row.Symbol)
+    symbols: dict[str, str] = {}
+    synonyms: dict[str, set[str]] = {}
+    frame = _selection_gene_table()
+    for symbol, syn_list in zip(frame["Symbol"], frame["selection_synonyms"]):
+        symbol_str = str(symbol)
+        symbols[symbol_str.casefold()] = symbol_str
+        for synonym in syn_list:
+            synonyms.setdefault(str(synonym).casefold(), set()).add(symbol_str)
     return symbols, {
         key: next(iter(values)) for key, values in synonyms.items() if len(values) == 1
     }

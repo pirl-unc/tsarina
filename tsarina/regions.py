@@ -1465,7 +1465,8 @@ def allele_frequency_audit(alleles: Iterable[str]) -> pd.DataFrame:
         subset=["allele"], keep="first"
     )
     global_frequency = {
-        str(row.allele): float(row.frequency) for row in global_by_allele.itertuples(index=False)
+        str(allele): float(freq)
+        for allele, freq in zip(global_by_allele["allele"], global_by_allele["frequency"])
     }
     global_source_label = {
         str(row.allele): str(row.source_label) for row in global_by_allele.itertuples(index=False)

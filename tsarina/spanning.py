@@ -43,12 +43,49 @@ import re
 import sys
 import time
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path
-from typing import TextIO
+from typing import Any, NotRequired, SupportsFloat, SupportsIndex, TextIO, TypedDict
 
 import pandas as pd
+
+
+class _CtaGroup(TypedDict):
+    cta: str
+    members: list[str]
+    source_ctas: NotRequired[list[str]]
+
+
+class _RawEvidenceBucket(TypedDict):
+    ms_hit_count: int
+    ms_alleles: set[str]
+    ms_pmids: set[str]
+    ms_samples: set[str]
+    ms_in_cancer: bool
+    ms_in_healthy_tissue: bool
+    ms_restriction_evidence: set[str]
+    ms_predicted_restriction_hit_count: int
+
+
+class _FinalizedEvidenceBucket(TypedDict):
+    ms_hit_count: int
+    ms_source_count: int
+    ms_alleles: str
+    ms_pmids: str
+    ms_samples: str
+    ms_in_cancer: bool
+    ms_in_healthy_tissue: bool
+    ms_restriction_evidence: str
+    ms_predicted_restriction_hit_count: int
+
+
+class _TcgaPanelSummary(TypedDict):
+    tcga_pan_prevalence_tpm_ge_1: float
+    tcga_pan_prevalence_tpm_ge_5: float
+    tcga_max_ptpm: float
+    tcga_top_cancer_type: str
+
 
 _DEFAULT_RANK_COLUMN = "tumor_prevalence_panel_score"
 _DEFAULT_PANEL = "global54_abc"
@@ -119,10 +156,24 @@ _INCOMPLETE_DECONVOLUTION_COMPLETENESS: frozenset[str] = (
 )
 
 
+def _row_get(row: object, col: str, default: object = "") -> object:
+    get_fn = getattr(row, "get", None)
+    if callable(get_fn):
+        return get_fn(col, default)
+    return default
+
+
+def _row_get_or_attr(row: object, col: str, default: object = "") -> object:
+    get_fn = getattr(row, "get", None)
+    if callable(get_fn):
+        return get_fn(col, default)
+    return getattr(row, col, default)
+
+
 def _row_allele_set_completeness(row: object) -> str:
     """Return normalized ``mhc_allele_set_completeness`` (or legacy ``mhc_bag_completeness``)."""
     for col in ("mhc_allele_set_completeness", "mhc_bag_completeness"):
-        raw = row.get(col, "") if hasattr(row, "get") else getattr(row, col, "")
+        raw = _row_get_or_attr(row, col, "")
         if raw is None or (not isinstance(raw, str) and bool(pd.isna(raw))):
             continue
         text = str(raw).strip().lower()
@@ -141,7 +192,7 @@ def _has_usable_sample_allele_set(row: object, *, allow_partial_subset: bool = F
     is True (used by affinity-threshold support without a best-of-haplotype gate).
     Missing/blank completeness values stay allowed for legacy or synthetic rows.
     """
-    provenance = str(row.get("mhc_allele_provenance", "") if hasattr(row, "get") else "").strip()
+    provenance = str(_row_get(row, "mhc_allele_provenance", "")).strip()
     if provenance not in _SAMPLE_NARROWED_PROVENANCES:
         return False
     completeness = _row_allele_set_completeness(row)
@@ -158,7 +209,7 @@ def _has_usable_sample_allele_set(row: object, *, allow_partial_subset: bool = F
 def _row_restriction_evidence_code(row: object) -> str:
     """Return stripped ``mhc_restriction_evidence_code`` (hitlist#1064) when present."""
     for col in ("mhc_restriction_evidence_code", "restriction_evidence_code"):
-        raw = row.get(col, "") if hasattr(row, "get") else getattr(row, col, "")
+        raw = _row_get_or_attr(row, col, "")
         if raw is None or (not isinstance(raw, str) and bool(pd.isna(raw))):
             continue
         text = str(raw).strip()
@@ -175,11 +226,11 @@ def _row_restriction_evidence(row: object) -> str:
     and IEDB's ``mhc_restriction_evidence_code`` (hitlist#1064) so upstream
     statistically-inferred restrictions are consistently recognized.
     """
-    is_mono = _is_truthy(row.get("is_monoallelic", False) if hasattr(row, "get") else False)
+    is_mono = _is_truthy(_row_get(row, "is_monoallelic", False))
     if is_mono:
         return "monoallelic"
 
-    raw = row.get("restriction_evidence", "") if hasattr(row, "get") else ""
+    raw = _row_get(row, "restriction_evidence", "")
     ev = ""
     if raw is not None and (isinstance(raw, str) or not bool(pd.isna(raw))):
         text = str(raw).strip().lower()
@@ -188,7 +239,7 @@ def _row_restriction_evidence(row: object) -> str:
     if ev in {"monoallelic", "experimental", "predicted"}:
         return ev
 
-    if _is_truthy(row.get("is_predicted_restriction", False) if hasattr(row, "get") else False):
+    if _is_truthy(_row_get(row, "is_predicted_restriction", False)):
         return "predicted"
 
     code = _row_restriction_evidence_code(row).lower()
@@ -207,9 +258,9 @@ def _is_predicted_restriction_row(row: object) -> bool:
     Curated monoallelic observations (``is_monoallelic=True``) always take
     precedence and return ``False``.
     """
-    if _is_truthy(row.get("is_monoallelic", False) if hasattr(row, "get") else False):
+    if _is_truthy(_row_get(row, "is_monoallelic", False)):
         return False
-    if _is_truthy(row.get("is_predicted_restriction", False) if hasattr(row, "get") else False):
+    if _is_truthy(_row_get(row, "is_predicted_restriction", False)):
         return True
     return _row_restriction_evidence(row) == "predicted"
 
@@ -1047,14 +1098,14 @@ def _display_label(label: str) -> str:
 def _apply_display_labels(
     selected: pd.DataFrame,
     cta_list: list[str],
-    cta_groups: list[dict[str, object]],
+    cta_groups: list[_CtaGroup],
     cta_rank_values: dict[str, float | str],
     empty_ctas: list[str],
     input_cta_list: list[str],
 ) -> tuple[
     pd.DataFrame,
     list[str],
-    list[dict[str, object]],
+    list[_CtaGroup],
     dict[str, float | str],
     list[str],
     list[str],
@@ -1074,7 +1125,7 @@ def _apply_display_labels(
     """
     symbols = _proteoform_display_symbols()
     candidates = {*cta_list, *empty_ctas, *input_cta_list}
-    candidates.update(str(group["cta"]) for group in cta_groups)
+    candidates.update(group["cta"] for group in cta_groups)
     mapping = {label: symbols[label] for label in candidates if label in symbols}
     if not mapping:
         return selected, cta_list, cta_groups, cta_rank_values, empty_ctas, input_cta_list
@@ -1085,9 +1136,16 @@ def _apply_display_labels(
     cta_list = [mapping.get(label, label) for label in cta_list]
     empty_ctas = [mapping.get(label, label) for label in empty_ctas]
     input_cta_list = [mapping.get(label, label) for label in input_cta_list]
-    cta_groups = [
-        {**group, "cta": mapping.get(str(group["cta"]), str(group["cta"]))} for group in cta_groups
-    ]
+    relabelled_groups: list[_CtaGroup] = []
+    for group in cta_groups:
+        updated: _CtaGroup = {
+            "cta": mapping.get(group["cta"], group["cta"]),
+            "members": group["members"],
+        }
+        if "source_ctas" in group:
+            updated["source_ctas"] = group["source_ctas"]
+        relabelled_groups.append(updated)
+    cta_groups = relabelled_groups
     cta_rank_values = {mapping.get(label, label): value for label, value in cta_rank_values.items()}
     return selected, cta_list, cta_groups, cta_rank_values, empty_ctas, input_cta_list
 
@@ -1097,7 +1155,7 @@ def _cta_group_order(
     selected: pd.DataFrame,
     group_identical_cta_pmhcs: bool,
     group_identical_cta_peptide_sets: bool,
-) -> tuple[list[str], list[dict[str, object]]]:
+) -> tuple[list[str], list[_CtaGroup]]:
     if not cta_list:
         return [], []
 
@@ -1121,8 +1179,8 @@ def _cta_group_order(
             signature_to_group_index[signature] = len(groups)
         groups.append([cta])
 
-    grouped = []
-    labels = []
+    grouped: list[_CtaGroup] = []
+    labels: list[str] = []
     for source_ctas in groups:
         source_tuple = tuple(source_ctas)
         peptide_set_label = _selected_first_text(selected, source_ctas[0], "cta_peptide_set_label")
@@ -1152,16 +1210,16 @@ def _cta_group_order(
     return labels, grouped
 
 
-def _cta_group_source_set(cta_groups: list[dict[str, object]]) -> set[str]:
+def _cta_group_source_set(cta_groups: Sequence[_CtaGroup]) -> set[str]:
     source_ctas: set[str] = set()
     for group in cta_groups:
-        values = group.get("source_ctas", group.get("members", []))
+        values = group.get("source_ctas", group["members"])
         for source_cta in values:
             source_ctas.add(str(source_cta))
     return source_ctas
 
 
-def _apply_cta_groups(selected: pd.DataFrame, cta_groups: list[dict[str, object]]) -> pd.DataFrame:
+def _apply_cta_groups(selected: pd.DataFrame, cta_groups: Sequence[_CtaGroup]) -> pd.DataFrame:
     out = selected.copy()
     for column in [*_LONG_OUTPUT_COLUMNS, *_INTERNAL_SELECTED_COLUMNS]:
         if column not in out.columns:
@@ -1174,8 +1232,8 @@ def _apply_cta_groups(selected: pd.DataFrame, cta_groups: list[dict[str, object]
     source_to_label: dict[str, str] = {}
     source_to_members: dict[str, str] = {}
     for group in cta_groups:
-        label = str(group["cta"])
-        members = [str(member) for member in group.get("members", [])]
+        label = group["cta"]
+        members = [str(member) for member in group["members"]]
         member_text = ";".join(members) if members else label
         for source_cta in group.get("source_ctas", members):
             source_to_label[str(source_cta)] = label
@@ -1194,14 +1252,14 @@ def _apply_cta_groups(selected: pd.DataFrame, cta_groups: list[dict[str, object]
 
 def _cta_rank_values_with_groups(
     cta_rank_values: dict[str, float | str],
-    cta_groups: list[dict[str, object]],
+    cta_groups: Sequence[_CtaGroup],
 ) -> dict[str, float | str]:
     out = dict(cta_rank_values)
     for group in cta_groups:
-        label = str(group["cta"])
+        label = group["cta"]
         values = [
             cta_rank_values[source_cta]
-            for source_cta in group.get("source_ctas", group.get("members", []))
+            for source_cta in group.get("source_ctas", group["members"])
             if source_cta in cta_rank_values
         ]
         numeric_values = []
@@ -1360,15 +1418,23 @@ def _select_cta_batch(
     )
     _report_progress(on_progress, "Loading public MS evidence for enumerated peptides...")
     try:
-        hit_kwargs = {
-            "iedb_path": iedb_path,
-            "cedar_path": cedar_path,
-            "mhc_class": "I",
-            "mhc_species": "Homo sapiens",
-        }
         if evidence_package is not None:
-            hit_kwargs["evidence_package"] = evidence_package
-        hits = load_public_ms_hits(unique_peptides, **hit_kwargs)
+            hits = load_public_ms_hits(
+                unique_peptides,
+                iedb_path=iedb_path,
+                cedar_path=cedar_path,
+                mhc_class="I",
+                mhc_species="Homo sapiens",
+                evidence_package=evidence_package,
+            )
+        else:
+            hits = load_public_ms_hits(
+                unique_peptides,
+                iedb_path=iedb_path,
+                cedar_path=cedar_path,
+                mhc_class="I",
+                mhc_species="Homo sapiens",
+            )
     except Exception as e:
         raise RuntimeError(
             "tsarina panel requires the hitlist observations index for public-MS "
@@ -1736,6 +1802,8 @@ def _has_vital_tissue_rna_expression(row: pd.Series, max_ntpm: float | None) -> 
         return False
     for column in _VITAL_TISSUE_RNA_COLUMNS:
         value = row.get(column)
+        if not isinstance(value, (int, float, str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+            continue
         try:
             ntpm = float(value)
         except (TypeError, ValueError):
@@ -1984,7 +2052,7 @@ def _live_vital_healthy_ms_labels(pep_df: pd.DataFrame, hits: pd.DataFrame) -> s
     )
     classified_hits = _hits_with_ms_source_defaults(hits)
     veto: set[str] = set()
-    for _, row in classified_hits.iterrows():
+    for row in classified_hits.to_dict(orient="records"):
         if not _is_truthy(row.get("src_healthy_tissue", False)):
             continue
         source_tissue = str(row.get("source_tissue", "")).strip().lower()
@@ -2003,9 +2071,11 @@ def _live_ms_int_value(live_by_label: pd.DataFrame, label: str, column: str) -> 
         or column not in live_by_label.columns
     ):
         return 0
-    value = pd.to_numeric(live_by_label.loc[label, column], errors="coerce")
-    if isinstance(value, pd.Series):
-        value = value.max()
+    raw_value = live_by_label.loc[label, column]
+    if isinstance(raw_value, pd.Series):
+        value = pd.to_numeric(raw_value, errors="coerce").max()
+    else:
+        value = pd.to_numeric(pd.Series([raw_value]), errors="coerce").iloc[0]
     if pd.isna(value):
         return 0
     return int(value)
@@ -2106,7 +2176,7 @@ def _score_alleles_for_panel(allele_list: list[str], hits: pd.DataFrame) -> list
                 out.append(allele)
                 seen.add(allele)
 
-    for _, row in hits.iterrows():
+    for row in hits.to_dict(orient="records"):
         if not _is_predicted_restriction_row(row):
             restriction_alleles = _exact_hla_alleles(row.get("mhc_restriction", ""))
             if len(restriction_alleles) > 1 and panel_alleles & restriction_alleles:
@@ -2160,9 +2230,11 @@ def _score_lookup(scores: pd.DataFrame) -> dict[tuple[str, str], float]:
     if scores.empty or "presentation_percentile" not in scores.columns:
         return {}
     return {
-        (str(row.peptide), str(row.allele)): float(row.presentation_percentile)
-        for row in scores.itertuples(index=False)
-        if pd.notna(row.presentation_percentile)
+        (str(peptide), str(allele)): float(percentile)
+        for peptide, allele, percentile in zip(
+            scores["peptide"], scores["allele"], scores["presentation_percentile"]
+        )
+        if pd.notna(percentile)
     }
 
 
@@ -2194,7 +2266,7 @@ def _is_unrestricted_class_restriction(
     return bool(_UNRESTRICTED_CLASS_RE.match(text))
 
 
-def _new_evidence_bucket() -> dict[str, object]:
+def _new_evidence_bucket() -> _RawEvidenceBucket:
     return {
         "ms_hit_count": 0,
         "ms_alleles": set(),
@@ -2208,12 +2280,12 @@ def _new_evidence_bucket() -> dict[str, object]:
 
 
 def _add_evidence(
-    stats: dict[tuple[str, str | None, str], dict[str, object]],
+    stats: dict[tuple[str, str | None, str], _RawEvidenceBucket],
     key: tuple[str, str | None, str],
-    row: pd.Series,
+    row: Mapping[Any, Any] | pd.Series,
 ) -> None:
     bucket = stats.setdefault(key, _new_evidence_bucket())
-    bucket["ms_hit_count"] = int(bucket["ms_hit_count"]) + 1
+    bucket["ms_hit_count"] = bucket["ms_hit_count"] + 1
     restriction = row.get("mhc_restriction")
     if isinstance(restriction, str):
         for token in restriction.split(";"):
@@ -2237,10 +2309,8 @@ def _add_evidence(
             stripped = value.strip()
             if stripped:
                 bucket["ms_samples"].add(stripped)
-    bucket["ms_in_cancer"] = bool(bucket["ms_in_cancer"]) or _is_truthy(
-        row.get("src_cancer", False)
-    )
-    bucket["ms_in_healthy_tissue"] = bool(bucket["ms_in_healthy_tissue"]) or _is_truthy(
+    bucket["ms_in_cancer"] = bucket["ms_in_cancer"] or _is_truthy(row.get("src_cancer", False))
+    bucket["ms_in_healthy_tissue"] = bucket["ms_in_healthy_tissue"] or _is_truthy(
         row.get("src_healthy_tissue", False)
     )
     ev_source = _row_restriction_evidence(row)
@@ -2248,55 +2318,52 @@ def _add_evidence(
         bucket["ms_restriction_evidence"].add(ev_source)
     if _is_predicted_restriction_row(row):
         bucket["ms_predicted_restriction_hit_count"] = (
-            int(bucket["ms_predicted_restriction_hit_count"]) + 1
+            bucket["ms_predicted_restriction_hit_count"] + 1
         )
 
 
-def _merge_raw_evidence_buckets(*buckets: dict[str, object] | None) -> dict[str, object]:
+def _merge_raw_evidence_buckets(*buckets: _RawEvidenceBucket | None) -> _RawEvidenceBucket:
     merged = _new_evidence_bucket()
     for bucket in buckets:
         if bucket is None:
             continue
-        merged["ms_hit_count"] = int(merged["ms_hit_count"]) + int(bucket["ms_hit_count"])
+        merged["ms_hit_count"] = merged["ms_hit_count"] + bucket["ms_hit_count"]
         merged["ms_alleles"].update(bucket["ms_alleles"])
         merged["ms_pmids"].update(bucket["ms_pmids"])
         merged["ms_samples"].update(bucket["ms_samples"])
-        merged["ms_in_cancer"] = bool(merged["ms_in_cancer"]) or bool(
-            bucket.get("ms_in_cancer", False)
+        merged["ms_in_cancer"] = merged["ms_in_cancer"] or bucket["ms_in_cancer"]
+        merged["ms_in_healthy_tissue"] = (
+            merged["ms_in_healthy_tissue"] or bucket["ms_in_healthy_tissue"]
         )
-        merged["ms_in_healthy_tissue"] = bool(merged["ms_in_healthy_tissue"]) or bool(
-            bucket.get("ms_in_healthy_tissue", False)
-        )
-        merged["ms_restriction_evidence"].update(bucket.get("ms_restriction_evidence") or ())
-        merged["ms_predicted_restriction_hit_count"] = int(
+        merged["ms_restriction_evidence"].update(bucket["ms_restriction_evidence"])
+        merged["ms_predicted_restriction_hit_count"] = (
             merged["ms_predicted_restriction_hit_count"]
-        ) + int(bucket.get("ms_predicted_restriction_hit_count", 0))
+            + bucket["ms_predicted_restriction_hit_count"]
+        )
     return merged
 
 
-def _finalize_evidence_bucket(bucket: dict[str, object]) -> dict[str, object]:
+def _finalize_evidence_bucket(bucket: _RawEvidenceBucket) -> _FinalizedEvidenceBucket:
     ms_source_count = len(bucket["ms_pmids"])
     if ms_source_count == 0:
         ms_source_count = len(bucket["ms_samples"])
-    if ms_source_count == 0 and int(bucket["ms_hit_count"]) > 0:
+    if ms_source_count == 0 and bucket["ms_hit_count"] > 0:
         ms_source_count = 1
     return {
-        "ms_hit_count": int(bucket["ms_hit_count"]),
+        "ms_hit_count": bucket["ms_hit_count"],
         "ms_source_count": ms_source_count,
         "ms_alleles": ";".join(sorted(bucket["ms_alleles"])),
         "ms_pmids": ";".join(sorted(bucket["ms_pmids"])),
         "ms_samples": ";".join(sorted(bucket["ms_samples"])),
-        "ms_in_cancer": bool(bucket.get("ms_in_cancer", False)),
-        "ms_in_healthy_tissue": bool(bucket.get("ms_in_healthy_tissue", False)),
-        "ms_restriction_evidence": ";".join(sorted(bucket.get("ms_restriction_evidence") or ())),
-        "ms_predicted_restriction_hit_count": int(
-            bucket.get("ms_predicted_restriction_hit_count", 0)
-        ),
+        "ms_in_cancer": bucket["ms_in_cancer"],
+        "ms_in_healthy_tissue": bucket["ms_in_healthy_tissue"],
+        "ms_restriction_evidence": ";".join(sorted(bucket["ms_restriction_evidence"])),
+        "ms_predicted_restriction_hit_count": bucket["ms_predicted_restriction_hit_count"],
     }
 
 
 def _evidence_tier_counts(
-    evidence_stats: dict[tuple[str, str | None, str], dict[str, object]],
+    evidence_stats: dict[tuple[str, str | None, str], _FinalizedEvidenceBucket],
 ) -> dict[str, int]:
     counts = dict.fromkeys(_EVIDENCE_TIER_RANKS, 0)
     for _, _, tier in evidence_stats:
@@ -2335,7 +2402,7 @@ def _build_evidence_stats(
     hits: pd.DataFrame,
     allele_list: list[str],
     score_lookup: dict[tuple[str, str], float],
-) -> dict[tuple[str, str | None, str], dict[str, object]]:
+) -> dict[tuple[str, str | None, str], _FinalizedEvidenceBucket]:
     """Build evidence buckets keyed by peptide, allele, and evidence tier.
 
     Design invariants:
@@ -2350,13 +2417,13 @@ def _build_evidence_stats(
       antigen processing and remain eligible for any requested panel allele that
       crosses ``unrestricted_ms_max_percentile`` in ``_candidate_rows``.
     """
-    stats: dict[tuple[str, str | None, str], dict[str, object]] = {}
+    stats: dict[tuple[str, str | None, str], _RawEvidenceBucket] = {}
     if hits.empty or "peptide" not in hits.columns:
-        return stats
+        return {}
 
     panel_alleles = set(allele_list)
     typed_ms_peptides: set[str] = set()
-    for _, row in hits.iterrows():
+    for row in hits.to_dict(orient="records"):
         peptide_value = row.get("peptide")
         if not isinstance(peptide_value, str) or not peptide_value.strip():
             continue
@@ -2421,9 +2488,9 @@ def _build_evidence_stats(
 
     # Accumulate allele-consistent sample_allele_ms observations onto monoallelic_ms
     # buckets so monoallelic confirmation never shrinks source/hit/PMID counts.
-    merged_stats: dict[tuple[str, str | None, str], dict[str, object]] = {}
+    merged_stats: dict[tuple[str, str | None, str], _FinalizedEvidenceBucket] = {}
     for key, bucket in stats.items():
-        if int(bucket["ms_hit_count"]) <= 0:
+        if bucket["ms_hit_count"] <= 0:
             continue
         peptide, allele, tier = key
         if tier == "monoallelic_ms" and allele is not None:
@@ -2441,7 +2508,7 @@ def _candidate_rows(
     scores: pd.DataFrame,
     pep_df: pd.DataFrame,
     allele_list: list[str],
-    evidence_stats: dict[tuple[str, str | None, str], dict[str, object]],
+    evidence_stats: dict[tuple[str, str | None, str], _FinalizedEvidenceBucket],
     cutoffs: dict[str, float],
     include_predicted_only: bool,
     unrestricted_ms_max_affinity_percentile: float
@@ -2465,13 +2532,13 @@ def _candidate_rows(
         return pd.DataFrame(columns=columns)
 
     rows = []
-    for row in scored.itertuples(index=False):
-        peptide = str(row.peptide)
-        allele = str(row.allele)
-        percentile = float(row.presentation_percentile)
-        affinity_percentile = getattr(row, "affinity_percentile", pd.NA)
-        chosen_tier = None
-        evidence = None
+    for row in scored.to_dict(orient="records"):
+        peptide = str(row["peptide"])
+        allele = str(row["allele"])
+        percentile = float(row["presentation_percentile"])
+        affinity_percentile = row.get("affinity_percentile", pd.NA)
+        chosen_tier: str | None = None
+        evidence: _FinalizedEvidenceBucket | None = None
         for tier in ("monoallelic_ms", "sample_allele_ms", "unrestricted_ms"):
             key = (peptide, allele, tier)
             if tier == "unrestricted_ms" and key not in evidence_stats:
@@ -2516,37 +2583,38 @@ def _candidate_rows(
                 "ms_predicted_restriction_hit_count": 0,
             }
 
+        assert evidence is not None
         rows.append(
             {
-                "cta": row.cta,
-                "cta_members": row.cta,
+                "cta": row["cta"],
+                "cta_members": row["cta"],
                 "allele": allele,
                 "peptide": peptide,
-                "length": row.length,
+                "length": row["length"],
                 "evidence_tier": chosen_tier,
                 "ms_hit_count": evidence["ms_hit_count"],
                 "ms_source_count": evidence["ms_source_count"],
                 "ms_alleles": evidence["ms_alleles"],
                 "ms_pmids": evidence["ms_pmids"],
                 "ms_samples": evidence["ms_samples"],
-                "ms_in_cancer": bool(evidence.get("ms_in_cancer", False)),
-                "ms_in_healthy_tissue": bool(evidence.get("ms_in_healthy_tissue", False)),
-                "ms_restriction_evidence": str(evidence.get("ms_restriction_evidence", "")),
-                "ms_predicted_restriction_hit_count": int(
-                    evidence.get("ms_predicted_restriction_hit_count", 0)
-                ),
+                "ms_in_cancer": evidence["ms_in_cancer"],
+                "ms_in_healthy_tissue": evidence["ms_in_healthy_tissue"],
+                "ms_restriction_evidence": evidence["ms_restriction_evidence"],
+                "ms_predicted_restriction_hit_count": evidence[
+                    "ms_predicted_restriction_hit_count"
+                ],
                 "ms_detectability_note": "",
                 "unsafe_near_self_1mm_pct": pd.NA,
                 "clinical_cleared_epitope": False,
                 "cta_safety_note": "",
                 "presentation_percentile": percentile,
-                "presentation_score": getattr(row, "presentation_score", pd.NA),
-                "affinity_nm": getattr(row, "affinity_nm", pd.NA),
-                "affinity_percentile": getattr(row, "affinity_percentile", pd.NA),
+                "presentation_score": row.get("presentation_score", pd.NA),
+                "affinity_nm": row.get("affinity_nm", pd.NA),
+                "affinity_percentile": row.get("affinity_percentile", pd.NA),
                 "netmhcpan_affinity_nm": pd.NA,
                 "netmhcpan_affinity_percentile": pd.NA,
-                "cta_peptide_set_label": getattr(row, "cta_peptide_set_label", row.cta),
-                "cta_peptide_set_members": getattr(row, "cta_peptide_set_members", row.cta),
+                "cta_peptide_set_label": row.get("cta_peptide_set_label", row["cta"]),
+                "cta_peptide_set_members": row.get("cta_peptide_set_members", row["cta"]),
                 "_tier_rank": _EVIDENCE_TIER_RANKS[chosen_tier],
             }
         )
@@ -2712,7 +2780,7 @@ def _load_tcga_features_safely() -> pd.DataFrame | None:
         return None
 
 
-def _empty_tcga_panel_summary() -> dict[str, object]:
+def _empty_tcga_panel_summary() -> _TcgaPanelSummary:
     return {
         "tcga_pan_prevalence_tpm_ge_1": 0.0,
         "tcga_pan_prevalence_tpm_ge_5": 0.0,
@@ -2723,7 +2791,7 @@ def _empty_tcga_panel_summary() -> dict[str, object]:
 
 def _tcga_features_by_symbol(
     tcga_features: pd.DataFrame | None,
-) -> dict[str, dict[str, object]]:
+) -> dict[str, _TcgaPanelSummary]:
     if tcga_features is None or tcga_features.empty or "symbol" not in tcga_features.columns:
         return {}
     return {
@@ -2737,14 +2805,14 @@ def _tcga_features_by_symbol(
             "tcga_max_ptpm": float(row.get("tcga_max_ptpm", 0.0) or 0.0),
             "tcga_top_cancer_type": str(row.get("tcga_top_cancer_type_tpm_ge_1", "") or ""),
         }
-        for _, row in tcga_features.iterrows()
+        for row in tcga_features.to_dict(orient="records")
     }
 
 
 def _tcga_summary_for_cta(
     cta_members: str,
-    tcga_lookup: dict[str, dict[str, object]],
-) -> dict[str, object]:
+    tcga_lookup: dict[str, _TcgaPanelSummary],
+) -> _TcgaPanelSummary:
     """Aggregate TCGA prevalence across the (possibly merged) CTA members.
 
     Resolves both semicolon- and slash-delimited member lists as well as
@@ -2772,12 +2840,12 @@ def _tcga_summary_for_cta(
     rows = [tcga_lookup[m] for m in dict.fromkeys(members) if m in tcga_lookup]
     if not rows:
         return _empty_tcga_panel_summary()
-    best = max(rows, key=lambda r: float(r["tcga_pan_prevalence_tpm_ge_1"]))
+    best = max(rows, key=lambda r: r["tcga_pan_prevalence_tpm_ge_1"])
     return {
-        "tcga_pan_prevalence_tpm_ge_1": max(float(r["tcga_pan_prevalence_tpm_ge_1"]) for r in rows),
-        "tcga_pan_prevalence_tpm_ge_5": max(float(r["tcga_pan_prevalence_tpm_ge_5"]) for r in rows),
-        "tcga_max_ptpm": max(float(r["tcga_max_ptpm"]) for r in rows),
-        "tcga_top_cancer_type": str(best["tcga_top_cancer_type"]),
+        "tcga_pan_prevalence_tpm_ge_1": max(r["tcga_pan_prevalence_tpm_ge_1"] for r in rows),
+        "tcga_pan_prevalence_tpm_ge_5": max(r["tcga_pan_prevalence_tpm_ge_5"] for r in rows),
+        "tcga_max_ptpm": max(r["tcga_max_ptpm"] for r in rows),
+        "tcga_top_cancer_type": best["tcga_top_cancer_type"],
     }
 
 
@@ -2788,7 +2856,7 @@ def panel_summary(
     allele_frequencies: dict[str, float] | None = None,
     allele_frequency_sources: dict[str, str] | None = None,
     tcga_features: pd.DataFrame | None = None,
-) -> dict[str, object]:
+) -> dict[str, Any]:
     """Summarize a selected panel table.
 
     Population coverage estimates use weighted regional allele frequencies,
@@ -2818,7 +2886,7 @@ def panel_summary(
     filled_cell_count = len(filled_pairs)
     avg_peptides = 0.0 if filled_cell_count == 0 else float(len(selected) / filled_cell_count)
 
-    cta_rows = []
+    cta_rows: list[dict[str, Any]] = []
     for cta in cta_list:
         covered_alleles = (
             filled_pairs.loc[filled_pairs["cta"] == cta, "allele"].drop_duplicates().tolist()
@@ -2919,12 +2987,12 @@ def _attach_panel_attrs(
     allele_list: list[str],
     allele_frequencies: dict[str, float],
     cta_rank_values: dict[str, float | str],
-    summary: dict[str, object],
+    summary: dict[str, Any],
     allele_frequency_sources: dict[str, str] | None = None,
     frequency_audit: pd.DataFrame | None = None,
     input_cta_list: list[str] | None = None,
     empty_ctas: list[str] | None = None,
-    cta_groups: list[dict[str, object]] | None = None,
+    cta_groups: Sequence[_CtaGroup] | None = None,
     ensembl_release: int = 112,
 ) -> pd.DataFrame:
     from .cta_selection import selection_provenance
@@ -2945,9 +3013,9 @@ def _attach_panel_attrs(
     return out
 
 
-def _public_cta_groups(cta_groups: list[dict[str, object]]) -> list[dict[str, object]]:
+def _public_cta_groups(cta_groups: Sequence[_CtaGroup]) -> list[_CtaGroup]:
     return [
-        {"cta": str(group["cta"]), "members": [str(member) for member in group.get("members", [])]}
+        {"cta": group["cta"], "members": [str(member) for member in group["members"]]}
         for group in cta_groups
     ]
 
@@ -2986,7 +3054,7 @@ def _empty_output(
     summary["empty_cta_count"] = len(empty_ctas)
     summary["empty_ctas"] = empty_ctas
     summary["include_empty_ctas"] = include_empty_ctas
-    cta_groups = [{"cta": cta, "members": [cta]} for cta in cta_list]
+    cta_groups: list[_CtaGroup] = [{"cta": cta, "members": [cta]} for cta in cta_list]
     summary["group_identical_cta_pmhcs"] = False
     summary["group_identical_cta_peptide_sets"] = False
     summary["cta_groups"] = _public_cta_groups(cta_groups)

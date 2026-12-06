@@ -127,7 +127,7 @@ def _prepare_observations_for_attribution(
     prov_rows: list[dict[str, object]] = []
     modified = False
 
-    for idx, row in observations.iterrows():
+    for idx, row in zip(observations.index, observations.to_dict(orient="records")):
         is_pred = _is_predicted_restriction_row(row) if has_pred_cols else False
         ev_source = _row_restriction_evidence(row) if has_pred_cols else ""
         ev_code = _row_restriction_evidence_code(row) if has_pred_cols else ""
@@ -199,28 +199,29 @@ def _attach_restriction_provenance(
     pep_ev: dict[str, set[str]] = {}
     pep_pred: dict[str, bool] = {}
     pep_codes: dict[str, set[str]] = {}
-    for rec in prov_df.itertuples(index=False):
-        key = (rec.peptide, rec.pmid, rec.assay_iri, rec.provenance_id, rec.source_tissue)
-        exact_map.setdefault(
-            key,
-            (
-                rec.restriction_evidence,
-                bool(rec.is_predicted_restriction),
-                rec.mhc_restriction_evidence_code,
-            ),
+    for rec in prov_df.to_dict(orient="records"):
+        pep = str(rec["peptide"])
+        key = (
+            pep,
+            str(rec["pmid"]),
+            str(rec["assay_iri"]),
+            str(rec["provenance_id"]),
+            str(rec["source_tissue"]),
         )
-        if rec.restriction_evidence:
-            pep_ev.setdefault(rec.peptide, set()).add(rec.restriction_evidence)
-        pep_pred[rec.peptide] = pep_pred.get(rec.peptide, False) or bool(
-            rec.is_predicted_restriction
-        )
-        if rec.mhc_restriction_evidence_code:
-            pep_codes.setdefault(rec.peptide, set()).add(rec.mhc_restriction_evidence_code)
+        ev = str(rec["restriction_evidence"])
+        is_pred = bool(rec["is_predicted_restriction"])
+        code = str(rec["mhc_restriction_evidence_code"])
+        exact_map.setdefault(key, (ev, is_pred, code))
+        if ev:
+            pep_ev.setdefault(pep, set()).add(ev)
+        pep_pred[pep] = pep_pred.get(pep, False) or is_pred
+        if code:
+            pep_codes.setdefault(pep, set()).add(code)
 
     ev_vals: list[str] = []
     pred_vals: list[bool] = []
     code_vals: list[str] = []
-    for _, row in attributed.iterrows():
+    for row in attributed.to_dict(orient="records"):
         if str(row.get("ms_evidence_status", "")) != "matched":
             ev_vals.append("")
             pred_vals.append(False)
@@ -304,10 +305,10 @@ def attribute_ms_evidence(
     _ensure_species_column(
         out,
         "antigen_source_species",
-        ctx.antigen_source_species,
+        ctx.antigen_source_species or ctx.host_species,
         source_col="source_species",
     )
-    _ensure_species_column(out, "mhc_species", ctx.mhc_species)
+    _ensure_species_column(out, "mhc_species", ctx.mhc_species or ctx.host_species)
 
     out.attrs["species_context"] = ctx.to_provenance()
     return out

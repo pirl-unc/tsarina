@@ -28,7 +28,8 @@ from __future__ import annotations
 import argparse
 import functools
 import sys
-from typing import TYPE_CHECKING
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
 
 from .cli_common import (
     add_iedb_cedar_args,
@@ -521,11 +522,20 @@ def handle(args: argparse.Namespace) -> None:
         _warn_ignored_flags("--healthy-tissue", ignored)
         from .ms_evidence import cta_healthy_tissue_ms_hits
 
-        ht_kwargs: dict[str, object] = {"mhc_class": args.mhc_class, "mhc_species": mhc_species}
         if getattr(args, "sex", None) is not None:
-            ht_kwargs["patient_sex"] = args.sex
-            ht_kwargs["sex_eligibility"] = getattr(args, "sex_eligibility", "all_adult")
-        hits = cta_healthy_tissue_ms_hits(gene, **ht_kwargs)
+            hits = cta_healthy_tissue_ms_hits(
+                gene,
+                mhc_class=args.mhc_class,
+                mhc_species=mhc_species,
+                patient_sex=args.sex,
+                sex_eligibility=getattr(args, "sex_eligibility", "all_adult"),
+            )
+        else:
+            hits = cta_healthy_tissue_ms_hits(
+                gene,
+                mhc_class=args.mhc_class,
+                mhc_species=mhc_species,
+            )
         if hits.empty:
             print(f"No healthy-somatic-tissue MS hits for {gene}.", file=sys.stderr)
         _write(args.output, hits)
@@ -553,6 +563,7 @@ def handle(args: argparse.Namespace) -> None:
 
     if args.skip_ms_evidence:
         _warn_ignored_flags("--skip-ms-evidence", _set_aggregation_flags())
+        assert pep_df is not None
         _write(args.output, pep_df)
         return
 
@@ -700,7 +711,9 @@ def handle(args: argparse.Namespace) -> None:
     if getattr(args, "exclude_predicted_restriction", False) and not hits.empty:
         from .spanning import _is_predicted_restriction_row
 
-        keep_mask = [not _is_predicted_restriction_row(row) for _, row in hits.iterrows()]
+        keep_mask = [
+            not _is_predicted_restriction_row(row) for row in hits.to_dict(orient="records")
+        ]
         hits = hits.loc[keep_mask].copy()
 
     if hits.empty:
@@ -881,7 +894,7 @@ def _attach_pmhc_restriction_provenance(out: pd.DataFrame, hits: pd.DataFrame) -
     code_by_key: dict[tuple[str, str], set[str]] = {}
     any_codes = False
 
-    for _, row in hits.iterrows():
+    for row in hits.to_dict(orient="records"):
         pep = str(row.get("peptide") or "").strip()
         mhc = str(row.get("mhc_restriction") or "").strip()
         if not pep:
@@ -971,7 +984,7 @@ def _annotate_pmhc_attribution(df: pd.DataFrame, requested_alleles: list[str]) -
     wanted = normalize_mhc_restriction_set(requested_alleles)
     out = df.copy()
 
-    def _classify_row(row: pd.Series) -> str:
+    def _classify_row(row: Mapping[Any, Any]) -> str:
         text = str(row.get("mhc_restriction") or "").strip()
         if not text:
             return "other_mhc_only"
@@ -997,7 +1010,7 @@ def _annotate_pmhc_attribution(df: pd.DataFrame, requested_alleles: list[str]) -
             return "exact_requested_mhc"
         return "donor_set_ambiguous"
 
-    out["ms_attribution_tier"] = [_classify_row(row) for _, row in out.iterrows()]
+    out["ms_attribution_tier"] = [_classify_row(row) for row in out.to_dict(orient="records")]
     return out
 
 
@@ -1031,7 +1044,7 @@ def _format_hits_table(df: pd.DataFrame) -> str:
         "unknown": "unk",
     }
 
-    def _safety(row: pd.Series) -> str:
+    def _safety(row: Mapping[Any, Any]) -> str:
         in_cancer = (
             bool(row.get("ms_pmhc_in_cancer")) if pd.notna(row.get("ms_pmhc_in_cancer")) else False
         )
@@ -1067,7 +1080,7 @@ def _format_hits_table(df: pd.DataFrame) -> str:
         headers.extend(["pct_rank", "affinity_nM"])
 
     rows: list[list[str]] = []
-    for _, row in df.iterrows():
+    for row in df.to_dict(orient="records"):
         pmids_val = row.get("ms_pmhc_pmid_count")
         if pd.isna(pmids_val):
             pmids_val = row.get("ms_pmhc_ref_count")
@@ -1108,8 +1121,8 @@ def _format_hits_table(df: pd.DataFrame) -> str:
             aff = row.get("affinity_nm")
             entry.extend(
                 [
-                    "" if pd.isna(pct) else f"{float(pct):.2f}",
-                    "" if pd.isna(aff) else f"{float(aff):.1f}",
+                    "" if pct is None or pd.isna(pct) else f"{float(pct):.2f}",
+                    "" if aff is None or pd.isna(aff) else f"{float(aff):.1f}",
                 ]
             )
         rows.append(entry)

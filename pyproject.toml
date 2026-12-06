@@ -83,9 +83,11 @@ dev = [
     "pyensembl>=2.17.1",  # exercise the vaccine species-name contract
     "matplotlib",
     "biopython",
+    "pandas-stubs",
     "pytest",
     "pytest-cov",
     "ruff",
+    "ty>=1.1,<2",
     "pre-commit",
 ]
 test-mhcflurry = [
@@ -151,6 +153,16 @@ ignore = [
 
 [tool.ruff.lint.isort]
 known-first-party = ["tsarina"]
+
+[tool.ty.environment]
+python-version = "3.11"
+
+[tool.ty.src]
+include = ["tsarina"]
+
+[tool.ty.rules]
+unused-ignore-comment = "error"
+unused-type-ignore-comment = "error"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

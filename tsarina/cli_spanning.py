@@ -21,6 +21,7 @@ import argparse
 import math
 import sys
 from pathlib import Path
+from typing import SupportsFloat, SupportsIndex
 
 from .cli_common import add_iedb_cedar_args, add_predictor_arg
 from .cli_common import parse_lengths as _parse_lengths
@@ -488,11 +489,20 @@ def handle(args: argparse.Namespace) -> None:
         print(format_panel_summary(df), file=sys.stderr)
 
 
-def _format_percent(value: object) -> str:
+def _to_float(value: object) -> float | None:
+    if not isinstance(value, (int, float, str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+        return None
     try:
-        return f"{100.0 * float(value):.1f}%"
+        return float(value)
     except (TypeError, ValueError):
+        return None
+
+
+def _format_percent(value: object) -> str:
+    number = _to_float(value)
+    if number is None:
         return "n/a"
+    return f"{100.0 * number:.1f}%"
 
 
 # HPA-style TCGA cancer-type display name → TCGA project code. Used to keep
@@ -532,21 +542,17 @@ def _abbreviate_tcga_cancer_type(value: object) -> str:
 
 
 def _format_rank_value(value: object) -> str:
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
+    number = _to_float(value)
+    if number is None:
         return "" if value is None else str(value)
-    if number.is_integer():
+    if math.isfinite(number) and number == int(number):
         return str(int(number))
     return f"{number:.2f}"
 
 
 def _format_optional_float(value: object, digits: int) -> str:
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return ""
-    if math.isnan(number):
+    number = _to_float(value)
+    if number is None or math.isnan(number):
         return ""
     return f"{number:.{digits}f}"
 

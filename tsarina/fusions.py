@@ -42,6 +42,7 @@ Typical usage::
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from typing import SupportsIndex, SupportsInt
 
 import pandas as pd
 
@@ -140,7 +141,7 @@ def _normalize_fusion_records(
     fusions: Mapping[str, object] | Sequence[Mapping[str, object]] | pd.DataFrame,
 ) -> list[dict[str, object]]:
     if isinstance(fusions, pd.DataFrame):
-        return [dict(row) for row in fusions.to_dict(orient="records")]
+        return [{str(k): v for k, v in row.items()} for row in fusions.to_dict(orient="records")]
     if isinstance(fusions, Mapping):
         return [dict(fusions)]
     return [dict(item) for item in fusions]
@@ -164,6 +165,8 @@ def _extract_breakpoint(record: Mapping[str, object]) -> tuple[str, int]:
         pos_raw = record.get("junction_pos")
         if not seq or pos_raw is None:
             raise ValueError("Both sequence and junction_pos are required.")
+        if not isinstance(pos_raw, (int, str, bytes, bytearray, SupportsInt, SupportsIndex)):
+            raise TypeError(f"junction_pos must be an integer, got {type(pos_raw).__name__}")
         pos = int(pos_raw)
         if pos <= 0 or pos >= len(seq):
             raise ValueError(
@@ -277,17 +280,18 @@ def fusion_junction_peptides(
         from .species import resolve_species_context
 
         ctx = resolve_species_context(host_species, ensembl_release=ensembl_release)
+        release = ctx.ensembl_release if ctx.ensembl_release is not None else ensembl_release
         if ctx.is_human_host:
             overlapping = _reference_overlapping_peptides(
                 candidate_peptides,
-                ensembl_release=ctx.ensembl_release,
+                ensembl_release=release,
                 lengths=used_lengths,
             )
         else:
             from hitlist.proteome import proteome_kmer_set
 
             host_kmers = proteome_kmer_set(
-                release=ctx.ensembl_release,
+                release=release,
                 lengths=used_lengths,
                 gene_ids=None,
                 species=ctx.pyensembl_species,

@@ -183,10 +183,8 @@ def _rna_features(
         .astype(int)
     )
     if prevalence_col in rna.columns:
-        by_label = (
-            rna.groupby(["gene_id", "symbol"], as_index=False, sort=False)[prevalence_col]
-            .max()
-            .rename(columns={prevalence_col: "cancer_rna_max_cohort_prevalence"})
+        by_label = rna.groupby(["gene_id", "symbol"], as_index=False, sort=False).agg(
+            cancer_rna_max_cohort_prevalence=(prevalence_col, "max")
         )
     else:
         by_label = pd.DataFrame(columns=["gene_id", "symbol", "cancer_rna_max_cohort_prevalence"])

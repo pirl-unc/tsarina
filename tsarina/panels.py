@@ -154,6 +154,7 @@ def build_panel_matrix(
 
     # Get unique sources
     sources = df[["source", "category"]].drop_duplicates().sort_values(["category", "source"])
+    source_pairs = list(zip(sources["source"], sources["category"]))
 
     if metric in ("peptide_count", "best_percentile"):
         # Need MHCflurry scoring; import/setup failures must surface because
@@ -168,9 +169,7 @@ def build_panel_matrix(
             scored = scores.merge(pep_sources, on="peptide", how="inner")
 
             rows = []
-            for _, src_row in sources.iterrows():
-                src = src_row["source"]
-                cat = src_row["category"]
+            for src, cat in source_pairs:
                 src_data = scored[(scored["source"] == src) & (scored["category"] == cat)]
                 row: dict = {"source": src, "category": cat}
                 for allele in alleles:
@@ -193,8 +192,8 @@ def build_panel_matrix(
             return pd.DataFrame(rows)
 
         empty_rows = []
-        for _, src_row in sources.iterrows():
-            row = {"source": src_row["source"], "category": src_row["category"]}
+        for src, cat in source_pairs:
+            row = {"source": src, "category": cat}
             for allele in alleles:
                 row[allele] = 0 if metric == "peptide_count" else None
             empty_rows.append(row)
@@ -207,9 +206,7 @@ def build_panel_matrix(
         ms_df = df[df["has_ms_evidence"]].copy()
         wanted_by_allele = {allele: normalize_mhc_restriction_set([allele]) for allele in alleles}
         rows = []
-        for _, src_row in sources.iterrows():
-            src = src_row["source"]
-            cat = src_row["category"]
+        for src, cat in source_pairs:
             src_peps = ms_df[(ms_df["source"] == src) & (ms_df["category"] == cat)]
             row = {"source": src, "category": cat}
             for allele in alleles:
@@ -231,9 +228,7 @@ def build_panel_matrix(
 
     # Fallback: simple peptide presence per source (allele-agnostic).
     rows = []
-    for _, src_row in sources.iterrows():
-        src = src_row["source"]
-        cat = src_row["category"]
+    for src, cat in source_pairs:
         src_peps = df[(df["source"] == src) & (df["category"] == cat)]
         n = src_peps["peptide"].nunique()
         row = {"source": src, "category": cat}

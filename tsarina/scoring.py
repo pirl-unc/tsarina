@@ -74,7 +74,9 @@ Thresholds commonly used for filtering:
 
 from __future__ import annotations
 
+import importlib
 import sys
+from typing import Any
 
 import pandas as pd
 
@@ -90,7 +92,7 @@ _SCORE_COLUMNS = [
     "affinity_nm",
     "affinity_percentile",
 ]
-_MHCFLURRY_PRESENTATION_PREDICTOR: object | None = None
+_MHCFLURRY_PRESENTATION_PREDICTOR: Any = None
 
 
 def _predictor_key(predictor: str) -> str:
@@ -116,7 +118,7 @@ def _load_mhcflurry_presentation_predictor():
 
     if _MHCFLURRY_PRESENTATION_PREDICTOR is None:
         try:
-            from mhcflurry import Class1PresentationPredictor
+            mhcflurry = importlib.import_module("mhcflurry")
         except ImportError as e:
             raise ImportError(
                 "MHCflurry is required for predictor='mhcflurry' but is not "
@@ -124,7 +126,7 @@ def _load_mhcflurry_presentation_predictor():
                 "Install mhcflurry into that interpreter, or run tsarina with "
                 "the environment where mhcflurry is installed."
             ) from e
-        _MHCFLURRY_PRESENTATION_PREDICTOR = Class1PresentationPredictor.load()
+        _MHCFLURRY_PRESENTATION_PREDICTOR = mhcflurry.Class1PresentationPredictor.load()
     return _MHCFLURRY_PRESENTATION_PREDICTOR
 
 
@@ -180,16 +182,16 @@ def _resolve_predictor_class(predictor: str):
     key = _predictor_key(predictor)
     try:
         if key == "mhcflurry":
-            from mhctools import MHCflurry
+            mhctools = importlib.import_module("mhctools")
 
-            return MHCflurry
+            return mhctools.MHCflurry
         if key in {"netmhcpan", "netmhcpan_ba", "netmhcpan_el"}:
             # The version-detecting factory emits both presentation (EL) and
             # affinity predictions. There is no generic NetMHCpanEL export;
             # retain that user-facing selector as an alias of this backend.
-            from mhctools import NetMHCpan
+            mhctools = importlib.import_module("mhctools")
 
-            return NetMHCpan
+            return mhctools.NetMHCpan
     except ImportError as e:
         raise ImportError(
             f"Predictor '{predictor}' requires mhctools + the underlying tool. "
@@ -265,7 +267,7 @@ def score_presentation(
         return _score_mhcflurry(peptides, alleles)
 
     try:
-        from topiary import TopiaryPredictor
+        topiary = importlib.import_module("topiary")
     except ImportError as e:
         raise ImportError(
             "Topiary is required for scoring but is not importable by the Python "
@@ -279,7 +281,7 @@ def score_presentation(
     if peptide_lengths is None:
         peptide_lengths = sorted({len(p) for p in peptides}) or [9]
 
-    tp = TopiaryPredictor(
+    tp = topiary.TopiaryPredictor(
         models=[predictor_cls(alleles=alleles, default_peptide_lengths=peptide_lengths)],
         alleles=alleles,
     )

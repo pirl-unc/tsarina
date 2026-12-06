@@ -295,7 +295,7 @@ def _data_available(args: argparse.Namespace) -> None:
     if getattr(args, "json", False):
         print(json.dumps(entries, indent=2))
         return
-    name_width = max(12, max((len(e["name"]) for e in entries), default=12))
+    name_width = max(12, max((len(str(e["name"])) for e in entries), default=12))
     if grouped:
         by_cat: dict[str, list[dict]] = {}
         for e in entries:

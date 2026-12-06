@@ -273,7 +273,7 @@ def handle(args):
             )
             out = (
                 Path(args.output_dir) / definition
-                if len(definitions) > 1
+                if len(definitions) > 1 and definition is not None
                 else Path(args.output_dir)
             )
             try:

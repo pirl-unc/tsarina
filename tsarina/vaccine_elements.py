@@ -11,6 +11,8 @@ pipeline, which pins a conflicting OncoRef data release. Do not add unsourced
 UTRs or make stronger claims than the reference construct literature.
 """
 
+import importlib
+
 UTR_5P_HBB = "ACATTTGCTTCTGACACAACTGTGTTCACTAGCAACCTCAAACAGACACC"
 UTR_3P_HBB = (
     "GCTCGCTTTCTTGCTGTCCAATTTCTATTAAAGGTTCCTTTGTTCCCTAAGTCCAACTAC"
@@ -23,17 +25,12 @@ UTRS_3P = {"HBB": UTR_3P_HBB, "HBB_FI": UTR_3P_HBB * 2}
 
 def codon_optimize(amino_acids, species="h_sapiens"):
     """Vaxrank's DnaChisel use_best_codon method with exact translation constraint."""
-    from dnachisel import (
-        CodonOptimize,
-        DnaOptimizationProblem,
-        EnforceTranslation,
-        reverse_translate,
-    )
+    dnachisel = importlib.import_module("dnachisel")
 
-    problem = DnaOptimizationProblem(
-        sequence=reverse_translate(amino_acids),
-        constraints=[EnforceTranslation()],
-        objectives=[CodonOptimize(species=species, method="use_best_codon")],
+    problem = dnachisel.DnaOptimizationProblem(
+        sequence=dnachisel.reverse_translate(amino_acids),
+        constraints=[dnachisel.EnforceTranslation()],
+        objectives=[dnachisel.CodonOptimize(species=species, method="use_best_codon")],
         logger=None,
     )
     problem.resolve_constraints()

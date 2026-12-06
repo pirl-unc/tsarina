@@ -120,7 +120,7 @@ def greedy_select_genes(
                 gene,
             )
 
-            if best_gene is None or key < best_key:
+            if best_key is None or key < best_key:
                 best_gene = gene
                 best_key = key
 

@@ -23,10 +23,12 @@ Exposes:
 from __future__ import annotations
 
 import argparse
+import importlib
 import importlib.metadata
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 
 def _pkg_version(name: str) -> str | None:
@@ -55,9 +57,9 @@ def _check_mhcflurry_weights() -> dict[str, object]:
     models_ready = False
     models_path = None
     try:
-        from mhcflurry.downloads import get_path
+        mhcflurry_downloads = importlib.import_module("mhcflurry.downloads")
 
-        path = get_path("models_class1_presentation", test_exists=False)
+        path = mhcflurry_downloads.get_path("models_class1_presentation", test_exists=False)
         if path and Path(path).exists():
             models_ready = True
             models_path = str(path)
@@ -192,7 +194,7 @@ def collect_status() -> dict[str, object]:
     }
 
 
-def format_status(status: dict[str, object]) -> str:
+def format_status(status: dict[str, Any]) -> str:
     """Format :func:`collect_status` for terminal display."""
     oncoref_info = status["oncoref"]
     hitlist_info = status["hitlist"]
@@ -597,25 +599,29 @@ def _catalog_panels(args: argparse.Namespace) -> None:
             )
             sys.exit(1)
         alleles = get_panel(args.panel)
-        freq_df = allele_frequency_audit(alleles).set_index("allele")
-        records = [
+        freq_df = allele_frequency_audit(alleles)
+        freq_map: dict[str, tuple[float, str]] = {
+            str(a): (float(f), str(s))
+            for a, f, s in zip(
+                freq_df["allele"],
+                freq_df["coverage_frequency"],
+                freq_df["coverage_frequency_source"],
+            )
+        }
+        records: list[dict[str, Any]] = [
             {
                 "allele": a,
-                "weighted_allele_frequency": float(freq_df.loc[a, "coverage_frequency"])
-                if a in freq_df.index
-                else 0.0,
-                "frequency_source": str(freq_df.loc[a, "coverage_frequency_source"])
-                if a in freq_df.index
-                else "missing",
+                "weighted_allele_frequency": freq_map[a][0] if a in freq_map else 0.0,
+                "frequency_source": freq_map[a][1] if a in freq_map else "missing",
             }
             for a in alleles
         ]
         if args.json:
             print(json.dumps({"panel": args.panel, "alleles": records}, indent=2))
             return
-        rows = [
+        rows: list[list[str]] = [
             [
-                r["allele"],
+                str(r["allele"]),
                 f"{100.0 * float(r['weighted_allele_frequency']):.1f}%",
                 str(r["frequency_source"]),
             ]
@@ -624,13 +630,13 @@ def _catalog_panels(args: argparse.Namespace) -> None:
         print(_plain_table(["allele", "freq", "source"], rows))
         return
 
-    records = []
+    panel_records: list[dict[str, Any]] = []
     for name in panel_names():
         alleles = get_panel(name)
         n_a = sum(1 for a in alleles if a.startswith("HLA-A*"))
         n_b = sum(1 for a in alleles if a.startswith("HLA-B*"))
         n_c = sum(1 for a in alleles if a.startswith("HLA-C*"))
-        records.append(
+        panel_records.append(
             {
                 "panel": name,
                 "allele_count": len(alleles),
@@ -639,10 +645,11 @@ def _catalog_panels(args: argparse.Namespace) -> None:
             }
         )
     if args.json:
-        print(json.dumps(records, indent=2))
+        print(json.dumps(panel_records, indent=2))
         return
     rows = [
-        [str(r["panel"]), str(r["allele_count"]), r["loci"], r["sample_alleles"]] for r in records
+        [str(r["panel"]), str(r["allele_count"]), str(r["loci"]), str(r["sample_alleles"])]
+        for r in panel_records
     ]
     print(_plain_table(["panel", "alleles", "loci", "examples"], rows))
 
@@ -690,25 +697,25 @@ def _catalog_mutations(args: argparse.Namespace) -> None:
             return
 
         rows = []
-        for r in df.itertuples(index=False):
-            deam = str(getattr(r, "deamidation_disposition", "") or "")
+        for r in df.to_dict(orient="records"):
+            deam = str(r.get("deamidation_disposition", "") or "")
             deam_short = "" if deam in {"", "not_applicable"} else deam
             rows.append(
                 [
-                    str(r.peptide),
-                    str(r.gene),
-                    str(r.mutation),
-                    str(r.wt_peptide),
-                    str(int(r.n_pmids)),
-                    str(int(r.n_ex_vivo_observations)),
-                    str(int(r.n_endogenous_observations)),
-                    str(int(r.n_engineered_antigen_observations)),
-                    str(int(r.n_healthy_observations)),
-                    str(int(getattr(r, "wt_n_healthy_vital_organ_observations", 0))),
-                    "yes" if bool(getattr(r, "is_isobaric_il", False)) else "",
+                    str(r["peptide"]),
+                    str(r["gene"]),
+                    str(r["mutation"]),
+                    str(r["wt_peptide"]),
+                    str(int(r["n_pmids"])),
+                    str(int(r["n_ex_vivo_observations"])),
+                    str(int(r["n_endogenous_observations"])),
+                    str(int(r["n_engineered_antigen_observations"])),
+                    str(int(r["n_healthy_observations"])),
+                    str(int(r.get("wt_n_healthy_vital_organ_observations", 0))),
+                    "yes" if bool(r.get("is_isobaric_il", False)) else "",
                     deam_short,
-                    "yes" if bool(r.is_cedar_mutant) else "",
-                    str(r.alleles or ""),
+                    "yes" if bool(r["is_cedar_mutant"]) else "",
+                    str(r["alleles"] or ""),
                 ]
             )
         print(

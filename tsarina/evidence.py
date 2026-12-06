@@ -265,11 +265,11 @@ def _compute_ms_restriction(
     from .peptides import cta_exclusive_peptides, cta_peptides
     from .tiers import aggregate_gene_ms_safety
 
-    peptide_kwargs = {"gene_names": genes} if genes is not None else {}
-    pep_df = cta_peptides(**peptide_kwargs)
+    pep_df = cta_peptides(gene_names=genes) if genes is not None else cta_peptides()
     if pep_df.empty:
         return df
 
+    gene_set: set[str] | None = None
     if genes is not None:
         gene_set = set(genes)
         pep_df = pep_df[pep_df["gene_name"].isin(gene_set)]
@@ -280,23 +280,33 @@ def _compute_ms_restriction(
 
     from .ms_evidence import load_public_ms_hits
 
-    hit_kwargs = {
-        "peptides": peptide_set,
-        "iedb_path": iedb_path,
-        "cedar_path": cedar_path,
-        "mhc_class": "I",
-        "classify_source": True,
-        "drop_binding_assays": True,
-    }
     if evidence_package is not None:
-        hit_kwargs["evidence_package"] = evidence_package
-    hits = load_public_ms_hits(**hit_kwargs)
+        hits = load_public_ms_hits(
+            peptides=peptide_set,
+            iedb_path=iedb_path,
+            cedar_path=cedar_path,
+            mhc_class="I",
+            classify_source=True,
+            drop_binding_assays=True,
+            evidence_package=evidence_package,
+        )
+    else:
+        hits = load_public_ms_hits(
+            peptides=peptide_set,
+            iedb_path=iedb_path,
+            cedar_path=cedar_path,
+            mhc_class="I",
+            classify_source=True,
+            drop_binding_assays=True,
+        )
 
     if hits.empty:
         return df
 
-    exclusive_pep_df = cta_exclusive_peptides(**peptide_kwargs)
-    if not exclusive_pep_df.empty and genes is not None:
+    exclusive_pep_df = (
+        cta_exclusive_peptides(gene_names=genes) if genes is not None else cta_exclusive_peptides()
+    )
+    if not exclusive_pep_df.empty and gene_set is not None:
         exclusive_pep_df = exclusive_pep_df[exclusive_pep_df["gene_name"].isin(gene_set)]
 
     gene_map = pep_df[["peptide", "gene_name"]].drop_duplicates()
