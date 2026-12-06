@@ -74,7 +74,7 @@ Thresholds commonly used for filtering:
 
 from __future__ import annotations
 
-import importlib
+import builtins
 import sys
 from typing import Any
 
@@ -118,7 +118,7 @@ def _load_mhcflurry_presentation_predictor():
 
     if _MHCFLURRY_PRESENTATION_PREDICTOR is None:
         try:
-            mhcflurry = importlib.import_module("mhcflurry")
+            mhcflurry: Any = builtins.__import__("mhcflurry")
         except ImportError as e:
             raise ImportError(
                 "MHCflurry is required for predictor='mhcflurry' but is not "
@@ -182,14 +182,14 @@ def _resolve_predictor_class(predictor: str):
     key = _predictor_key(predictor)
     try:
         if key == "mhcflurry":
-            mhctools = importlib.import_module("mhctools")
+            mhctools: Any = builtins.__import__("mhctools")
 
             return mhctools.MHCflurry
         if key in {"netmhcpan", "netmhcpan_ba", "netmhcpan_el"}:
             # The version-detecting factory emits both presentation (EL) and
             # affinity predictions. There is no generic NetMHCpanEL export;
             # retain that user-facing selector as an alias of this backend.
-            mhctools = importlib.import_module("mhctools")
+            mhctools = builtins.__import__("mhctools")
 
             return mhctools.NetMHCpan
     except ImportError as e:
@@ -267,7 +267,7 @@ def score_presentation(
         return _score_mhcflurry(peptides, alleles)
 
     try:
-        topiary = importlib.import_module("topiary")
+        topiary: Any = builtins.__import__("topiary")
     except ImportError as e:
         raise ImportError(
             "Topiary is required for scoring but is not importable by the Python "
