@@ -49,6 +49,7 @@ Typical usage::
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TypedDict
 
 import pandas as pd
 
@@ -220,7 +221,8 @@ def viral_peptides(
     elif fasta_path is not None:
         prots = read_fasta(fasta_path)
     else:
-        prots = proteins  # type: ignore[assignment]
+        assert proteins is not None
+        prots = proteins
 
     rows: list[dict] = []
     for prot_id, seq in sorted(prots.items()):
@@ -293,10 +295,19 @@ def host_exclusive_viral_peptides(
     else:
         from hitlist.proteome import proteome_kmer_set
 
-        kmer_kwargs = {"release": ensembl_release, "lengths": tuple(lengths), "gene_ids": None}
-        if not ctx.is_human_host:
-            kmer_kwargs["species"] = ctx.pyensembl_species
-        host_kmers = proteome_kmer_set(**kmer_kwargs)
+        if ctx.is_human_host:
+            host_kmers = proteome_kmer_set(
+                release=ensembl_release,
+                lengths=tuple(lengths),
+                gene_ids=None,
+            )
+        else:
+            host_kmers = proteome_kmer_set(
+                release=ensembl_release,
+                lengths=tuple(lengths),
+                gene_ids=None,
+                species=ctx.pyensembl_species,
+            )
     mask = ~vdf["peptide"].isin(host_kmers)
     out = vdf[mask].reset_index(drop=True)
     out.attrs["species_context"] = ctx.to_provenance()
@@ -509,7 +520,15 @@ def _require_orfdata():
     return orfdata
 
 
-def orfdata_viral_subsets() -> tuple[dict[str, object], ...]:
+class ViralSubsetInfo(TypedDict):
+    name: str
+    title: str
+    description: str
+    abbreviations: tuple[str, ...]
+    virus_count: int
+
+
+def orfdata_viral_subsets() -> tuple[ViralSubsetInfo, ...]:
     """Return IARC cancer-viral subsets exposed by optional ``orfdata``.
 
     Each entry contains ``name``, ``title``, ``description``,
@@ -518,7 +537,7 @@ def orfdata_viral_subsets() -> tuple[dict[str, object], ...]:
     :class:`ImportError` with installation guidance when ``orfdata`` is absent.
     """
     orfdata = _require_orfdata()
-    subsets: list[dict[str, object]] = []
+    subsets: list[ViralSubsetInfo] = []
     for entry in orfdata.viral_subsets():
         abbrevs = tuple(str(a).strip() for a in entry.get("abbreviations", ()))
         subsets.append(
@@ -587,7 +606,8 @@ def orfdata_viral_peptides(
             df["gene_name"] = pd.Series(dtype=str)
         return df
 
-    subset_list = [subsets] if isinstance(subsets, str) else list(subsets)  # type: ignore[arg-type]
+    assert subsets is not None
+    subset_list = [subsets] if isinstance(subsets, str) else list(subsets)
     refs = orfdata.select_viral_references(
         subsets=subset_list,
         download_if_missing=download_if_missing,

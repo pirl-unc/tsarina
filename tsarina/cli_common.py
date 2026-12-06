@@ -19,6 +19,12 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+from typing import Any, Protocol
+
+
+class _ArgumentContainer(Protocol):
+    def add_argument(self, *args: Any, **kwargs: Any) -> Any: ...
+
 
 #: mhctools predictors accepted by every scoring-capable subcommand.
 SUPPORTED_PREDICTORS = ("mhcflurry", "netmhcpan", "netmhcpan_el")
@@ -54,7 +60,7 @@ def parse_lengths(value: str) -> tuple[int, ...]:
         raise argparse.ArgumentTypeError(f"--lengths must be integers: {value!r}") from e
 
 
-def add_iedb_cedar_args(parser: argparse.ArgumentParser) -> None:
+def add_iedb_cedar_args(parser: _ArgumentContainer) -> None:
     """Add the IEDB/CEDAR/EvidenceStore path overrides, spelled the same on every subcommand."""
     parser.add_argument(
         "--iedb",
@@ -79,7 +85,7 @@ def add_iedb_cedar_args(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def add_predictor_arg(parser: argparse.ArgumentParser, *, context: str) -> None:
+def add_predictor_arg(parser: _ArgumentContainer, *, context: str) -> None:
     """Add the ``--predictor`` choice with a context-specific help string."""
     parser.add_argument(
         "--predictor",

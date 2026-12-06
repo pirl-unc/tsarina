@@ -163,14 +163,18 @@ def enrich_hpa_evidence(
     if "protein_strict_expression" in df.columns:
         df["protein_tissue_set"] = df["protein_strict_expression"].map(parse_tissues)
     else:
-        df["protein_tissue_set"] = [set()] * len(df)
+        df["protein_tissue_set"] = pd.Series(
+            [set() for _ in range(len(df))], index=df.index, dtype=object
+        )
 
     # Parse RNA nTPM map
     ntpm_col = "RNA tissue specific nTPM" if "RNA tissue specific nTPM" in df.columns else None
     if ntpm_col:
         df["rna_tissue_ntpm_map"] = df[ntpm_col].map(parse_ntpm_entries)
     else:
-        df["rna_tissue_ntpm_map"] = [{}] * len(df)
+        df["rna_tissue_ntpm_map"] = pd.Series(
+            [{} for _ in range(len(df))], index=df.index, dtype=object
+        )
 
     df["rna_tissue_set"] = df["rna_tissue_ntpm_map"].map(
         lambda m: {t for t, v in m.items() if v >= 1.0}
@@ -178,12 +182,16 @@ def enrich_hpa_evidence(
 
     # Protein restriction checks
     df["protein_core_restricted"] = df["protein_tissue_set"].map(
-        lambda ts: bool(ts) and ts.issubset(CORE_REPRODUCTIVE_TISSUES)
+        lambda ts: (
+            isinstance(ts, (set, frozenset)) and bool(ts) and ts.issubset(CORE_REPRODUCTIVE_TISSUES)
+        )
     )
 
     # RNA restriction checks
     df["rna_core_restricted"] = df["rna_tissue_set"].map(
-        lambda ts: bool(ts) and ts.issubset(CORE_REPRODUCTIVE_TISSUES)
+        lambda ts: (
+            isinstance(ts, (set, frozenset)) and bool(ts) and ts.issubset(CORE_REPRODUCTIVE_TISSUES)
+        )
     )
 
     # Protein support ranking
@@ -204,10 +212,18 @@ def enrich_hpa_evidence(
 
     # Non-reproductive tissues
     df["nonreproductive_rna_tissues__core"] = df["rna_tissue_set"].map(
-        lambda ts: ";".join(sorted(ts - CORE_REPRODUCTIVE_TISSUES))
+        lambda ts: (
+            ";".join(sorted(ts - CORE_REPRODUCTIVE_TISSUES))
+            if isinstance(ts, (set, frozenset))
+            else ""
+        )
     )
     df["nonreproductive_rna_tissues__extended"] = df["rna_tissue_set"].map(
-        lambda ts: ";".join(sorted(ts - EXTENDED_REPRODUCTIVE_TISSUES))
+        lambda ts: (
+            ";".join(sorted(ts - EXTENDED_REPRODUCTIVE_TISSUES))
+            if isinstance(ts, (set, frozenset))
+            else ""
+        )
     )
 
     # Composite restriction flag: protein-reliable, core-restricted, few RNA tissues.
@@ -251,7 +267,7 @@ def extract_per_tissue_detail(ntpm_map: dict[str, float]) -> dict[str, object]:
     somatic_detected = {t: v for t, v in somatic.items() if v >= 1.0}
 
     if somatic:
-        max_tissue = max(somatic, key=somatic.get)  # type: ignore[arg-type]
+        max_tissue = max(somatic, key=lambda tissue: somatic[tissue])
         max_ntpm = somatic[max_tissue]
     else:
         max_tissue = ""

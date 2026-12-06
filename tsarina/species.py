@@ -31,8 +31,10 @@ and species parsing are delegated to MHCgnomes.
 
 from __future__ import annotations
 
+import importlib
 from collections.abc import Iterable
 from dataclasses import dataclass
+from enum import Enum, auto
 
 import pandas as pd
 
@@ -47,7 +49,12 @@ _CANONICAL_SHORT_ALIASES: dict[str, str] = {
     "murine": "mouse",
 }
 
-_DEFAULT_ENSEMBL_RELEASE = object()
+
+class _DefaultEnsemblRelease(Enum):
+    VALUE = auto()
+
+
+_DEFAULT_ENSEMBL_RELEASE = _DefaultEnsemblRelease.VALUE
 
 
 def _default_ensembl_release_for_species(short_name: str) -> int:
@@ -181,7 +188,7 @@ def resolve_species_context(
     mhc_species: str | None = None,
     mhc_taxon: int | None = None,
     host_taxon: int | None = None,
-    ensembl_release: int | object | None = _DEFAULT_ENSEMBL_RELEASE,
+    ensembl_release: int | _DefaultEnsemblRelease | None = _DEFAULT_ENSEMBL_RELEASE,
     assembly: str | None = None,
     reference_source: str = "pyensembl",
     reference_key: str | None = None,
@@ -438,9 +445,9 @@ def allele_prediction_capability(
     mhcflurry_supported: set[str] | None = None
     if predictor == "mhcflurry" and not reviewed_map:
         try:
-            from mhcflurry import Class1PresentationPredictor
+            mhcflurry = importlib.import_module("mhcflurry")
 
-            model = Class1PresentationPredictor.load()
+            model = mhcflurry.Class1PresentationPredictor.load()
             mhcflurry_supported = {
                 str(a) for a in getattr(model.affinity_predictor, "supported_alleles", ())
             }

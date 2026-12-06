@@ -266,9 +266,10 @@ def target_peptides(
             combined = combined[combined["has_ms_evidence"]].reset_index(drop=True)
 
         if cancer_specific and "ms_cancer" in combined.columns:
-            combined = combined[
-                combined["ms_cancer"] & ~combined.get("ms_healthy_tissue", False)
-            ].reset_index(drop=True)
+            mask = combined["ms_cancer"]
+            if "ms_healthy_tissue" in combined.columns:
+                mask = mask & ~combined["ms_healthy_tissue"]
+            combined = combined[mask].reset_index(drop=True)
 
     combined = combined.drop(columns=["peptide_unique_id"], errors="ignore")
     combined.attrs["species_context"] = ctx.to_provenance()

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import math
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 from pathlib import Path
+from typing import Any
 
 from .peptides import AA20
 from .vaccine_sequences import assemble_layers, junction_windows
@@ -69,7 +71,7 @@ class VaccineConfig:
     @classmethod
     def for_canine(cls, cohort, **kwargs):
         """Explicit dog defaults without changing the human constructor contract."""
-        values = {
+        values: dict[str, Any] = {
             "species": "canine",
             "panel": "bundle",
             "canine_cohort": cohort,
@@ -249,9 +251,9 @@ class PredictionAudit:
                     self.cleavage_model = {"name": "unassessed", "species": "canine"}
                     self.profiles.update({c: [None] * len(c) for c in missing_contexts})
                     return
-                from mhctools import Pepsickle
+                mhctools = importlib.import_module("mhctools")
 
-                predictor = Pepsickle(human_only=True, isolate_subprocess=True)
+                predictor = mhctools.Pepsickle(human_only=True, isolate_subprocess=True)
                 self.cleavage_model = asdict(predictor.cleavage_model())
                 self.cleavage_fn = predictor.cleavage_probs_many
             profiles = self.cleavage_fn(missing_contexts)
@@ -456,8 +458,8 @@ def optimize_construct(
 
     beam = [retained]
     seen = set()
-    history = []
-    initial_key = None
+    history: list[dict[str, Any]] = []
+    initial_key: tuple[Any, ...] | None = None
     start_round = 0
     resumed_from_round = None
 
@@ -617,8 +619,8 @@ def optimize_construct(
     improved_in_final_round = (
         len(history) >= 2 and history[-1]["best_key"] < history[-2]["best_key"]
     )
-    history_out = [dict(row) for row in history]
-    result = {
+    history_out: list[dict[str, Any]] = [dict(row) for row in history]
+    result: dict[str, Any] = {
         "protein": protein,
         "layers": layers,
         "junctions": junctions,
@@ -636,9 +638,10 @@ def optimize_construct(
     }
     background_clean = True
     if background_fn:
+        assert initial_key is not None
         result["initial_background_overlap_windows"] = initial_key[0]
         result["initial_objective"] = initial_key[1:]
-        for row in result["search_history"]:
+        for row in history_out:
             row["background_overlap_windows"] = row["best_key"][0]
             row["best_key"] = row["best_key"][1:]
         forbidden = background_fn([protein])
@@ -674,14 +677,16 @@ def optimize_construct(
 
 def encode_construct(design, config):
     """Apply the explicit coding policy and validate exact translation."""
-    from Bio.Seq import Seq
+    bio_seq = importlib.import_module("Bio.Seq")
+    Seq = bio_seq.Seq
 
     from .vaccine_elements import codon_optimize
 
     if config.codon_species == "generic":
-        from Bio.Data.CodonTable import unambiguous_dna_by_id
+        codon_table = importlib.import_module("Bio.Data.CodonTable")
+        unambiguous_dna_by_id = codon_table.unambiguous_dna_by_id
 
-        codons = {}
+        codons: dict[str, str] = {}
         for codon, aa in sorted(unambiguous_dna_by_id[1].forward_table.items()):
             codons.setdefault(aa, codon)
         dna = "".join(codons[aa] for aa in design["protein"]) + "TAA"

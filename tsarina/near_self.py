@@ -32,6 +32,7 @@ import json
 import math
 from collections.abc import Iterable
 from functools import lru_cache
+from typing import SupportsFloat, SupportsIndex, TypedDict
 
 import pandas as pd
 from oncoref.peptide_subtraction import (
@@ -81,8 +82,20 @@ def _clean_str(value: object) -> str:
     return "" if text.lower() == "nan" else text
 
 
+class _CtaSafetyInfo(TypedDict):
+    label: str
+    rare_cell_status: str
+    nuclear_rna_caution: str
+    clinical_clearance_scope: str
+    clinical_cleared_organs: tuple[str, ...]
+    clinical_cleared_epitopes: frozenset[str]
+    unsafe_near_self_1mm_pct: float | None
+
+
 def _clean_float(value: object) -> float | None:
-    if value is None:
+    if value is None or not isinstance(
+        value, (int, float, str, bytes, bytearray, SupportsFloat, SupportsIndex)
+    ):
         return None
     try:
         num = float(value)
@@ -92,7 +105,7 @@ def _clean_float(value: object) -> float | None:
 
 
 @lru_cache(maxsize=8)
-def _cta_safety_lookup(species_key: str) -> dict[str, dict[str, object]]:
+def _cta_safety_lookup(species_key: str) -> dict[str, _CtaSafetyInfo]:
     """Map CTA display labels and member symbols to OncoRef safety metadata."""
     from .cta_selection import CTA_selection
 
@@ -109,12 +122,12 @@ def _cta_safety_lookup(species_key: str) -> dict[str, dict[str, object]]:
         except Exception:
             proteoform_symbol_fn = None
 
-    lookup: dict[str, dict[str, object]] = {}
+    lookup: dict[str, _CtaSafetyInfo] = {}
     for row in sel.itertuples(index=False):
         label = _clean_str(getattr(row, "label", ""))
         if not label:
             continue
-        info: dict[str, object] = {
+        info: _CtaSafetyInfo = {
             "label": label,
             "rare_cell_status": _clean_str(getattr(row, "rare_cell_status", "")),
             "nuclear_rna_caution": _clean_str(getattr(row, "nuclear_rna_caution", "")),
@@ -156,8 +169,8 @@ def _cta_safety_lookup(species_key: str) -> dict[str, dict[str, object]]:
 
 def _resolve_safety_info(
     source: str,
-    lookup: dict[str, dict[str, object]],
-) -> dict[str, object] | None:
+    lookup: dict[str, _CtaSafetyInfo],
+) -> _CtaSafetyInfo | None:
     if not source:
         return None
     direct = lookup.get(source)
@@ -172,13 +185,13 @@ def _resolve_safety_info(
 
 
 def _build_safety_note(
-    info: dict[str, object],
+    info: _CtaSafetyInfo,
     peptide: str,
 ) -> tuple[str, bool, float | None]:
-    cleared_epitopes: frozenset[str] = info["clinical_cleared_epitopes"]  # type: ignore[assignment]
+    cleared_epitopes = info["clinical_cleared_epitopes"]
     pep_upper = peptide.strip().upper()
     is_cleared = bool(pep_upper and pep_upper in cleared_epitopes)
-    near_self_pct: float | None = info["unsafe_near_self_1mm_pct"]  # type: ignore[assignment]
+    near_self_pct = info["unsafe_near_self_1mm_pct"]
 
     notes: list[str] = []
     nuclear_caution = str(info.get("nuclear_rna_caution") or "")

@@ -75,15 +75,16 @@ def build_ms_support_maps(
 
     # Per-peptide aggregation
     summary_df = aggregate_per_peptide(hits)
-    peptide_map: dict[str, dict] = {}
-    for row in summary_df.itertuples(index=False):
-        peptide_map[row.peptide] = row._asdict()
+    peptide_map: dict[str, dict] = {
+        str(rec["peptide"]): rec for rec in summary_df.to_dict(orient="records")
+    }
 
     # Per-(peptide, allele) aggregation
     pmhc_df = aggregate_per_pmhc(hits)
-    pmhc_map: dict[tuple[str, str], dict] = {}
-    for row in pmhc_df.itertuples(index=False):
-        pmhc_map[(row.peptide, row.mhc_restriction)] = row._asdict()
+    pmhc_map: dict[tuple[str, str], dict] = {
+        (str(rec["peptide"]), str(rec["mhc_restriction"])): rec
+        for rec in pmhc_df.to_dict(orient="records")
+    }
 
     return peptide_map, pmhc_map, summary_df
 

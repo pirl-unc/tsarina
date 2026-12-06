@@ -130,31 +130,47 @@ def load_public_ms_hits(
             cedar_path,
             require_iedb=iedb_path is not None,
         )
-        scan_kwargs = {
-            "peptides": peptide_set,
-            "iedb_path": resolved_iedb,
-            "cedar_path": resolved_cedar,
-            "mhc_species": mhc_species,
-            "mhc_class": mhc_class,
-            "classify_source": classify_source,
-            "min_allele_resolution": min_allele_resolution,
-        }
         if not drop_binding_assays or include_other_assays:
-            scan_kwargs["positive_ms_only"] = False
-        hits = scan_public_ms(**scan_kwargs)
+            hits = scan_public_ms(
+                peptides=peptide_set,
+                iedb_path=resolved_iedb,
+                cedar_path=resolved_cedar,
+                mhc_species=mhc_species,
+                mhc_class=mhc_class,
+                classify_source=classify_source,
+                min_allele_resolution=min_allele_resolution,
+                positive_ms_only=False,
+            )
+        else:
+            hits = scan_public_ms(
+                peptides=peptide_set,
+                iedb_path=resolved_iedb,
+                cedar_path=resolved_cedar,
+                mhc_species=mhc_species,
+                mhc_class=mhc_class,
+                classify_source=classify_source,
+                min_allele_resolution=min_allele_resolution,
+            )
     else:
         from .indexing import load_ms_evidence
 
-        load_kwargs = {
-            "peptides": peptide_set,
-            "mhc_class": mhc_class,
-            "mhc_species": mhc_species,
-            "drop_binding_assays": drop_binding_assays,
-            "auto_build": auto_build,
-        }
         if evidence_package is not None:
-            load_kwargs["evidence_package"] = evidence_package
-        hits = load_ms_evidence(**load_kwargs)
+            hits = load_ms_evidence(
+                peptides=peptide_set,
+                mhc_class=mhc_class,
+                mhc_species=mhc_species,
+                drop_binding_assays=drop_binding_assays,
+                auto_build=auto_build,
+                evidence_package=evidence_package,
+            )
+        else:
+            hits = load_ms_evidence(
+                peptides=peptide_set,
+                mhc_class=mhc_class,
+                mhc_species=mhc_species,
+                drop_binding_assays=drop_binding_assays,
+                auto_build=auto_build,
+            )
 
     attrs = dict(hits.attrs)
     hits = filter_positive_ms_observations(
@@ -298,10 +314,19 @@ def cta_healthy_tissue_ms_hits(
         norm_sex = _normalize_patient_sex(patient_sex)
         norm_elig = _normalize_sex_eligibility(sex_eligibility)
 
-    load_kwargs = {"gene_name": gene, "mhc_class": mhc_class, "mhc_species": mhc_species}
     if evidence_package is not None:
-        load_kwargs["evidence_package"] = evidence_package
-    df = load_ms_evidence(**load_kwargs)
+        df = load_ms_evidence(
+            gene_name=gene,
+            mhc_class=mhc_class,
+            mhc_species=mhc_species,
+            evidence_package=evidence_package,
+        )
+    else:
+        df = load_ms_evidence(
+            gene_name=gene,
+            mhc_class=mhc_class,
+            mhc_species=mhc_species,
+        )
     if df.empty or "src_healthy_tissue" not in df.columns:
         return pd.DataFrame(columns=CTA_HEALTHY_TISSUE_MS_COLUMNS)
 

@@ -58,9 +58,10 @@ from __future__ import annotations
 
 import sys
 import warnings
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -164,7 +165,7 @@ def _apply_proteoform_rollup(frame: pd.DataFrame) -> pd.DataFrame:
     members = frame[grouped_mask].copy()
     members["source"] = members["source"].map(labels)
 
-    agg: dict[str, object] = {}
+    agg: dict[str, Any] = {}
     if "source_detail" in members.columns:
         agg["source_detail"] = lambda s: ";".join(sorted({str(v) for v in s if pd.notna(v)}))
     if "source_tpm" in members.columns:
@@ -192,9 +193,9 @@ _MS_ATTR_SHORT: dict[str, str] = {
 }
 
 
-def _format_ms_safety(row: pd.Series) -> str:
+def _format_ms_safety(row: Mapping[Any, Any]) -> str:
     hits = row.get("ms_hit_count")
-    if pd.isna(hits) or int(hits) <= 0:
+    if hits is None or pd.isna(hits) or int(hits) <= 0:
         return "-"
     in_cancer = bool(row.get("ms_in_cancer")) if pd.notna(row.get("ms_in_cancer")) else False
     in_healthy = (
@@ -269,10 +270,10 @@ def format_table(df: pd.DataFrame) -> str:
     if "tier_reason" in df.columns:
         columns.append(("reason", "tier_reason"))
 
-    def _fmt(header: str, value: object, row: pd.Series) -> str:
+    def _fmt(header: str, value: Any, row: Mapping[Any, Any]) -> str:
         if header == "ms_safety":
             return _format_ms_safety(row)
-        if pd.isna(value):
+        if value is None or pd.isna(value):
             return ""
         if header in ("ms_hits", "1mm_self"):
             return f"{int(value)}"
@@ -285,7 +286,7 @@ def format_table(df: pd.DataFrame) -> str:
 
     has_flagged = (df["category"] == "cta_flagged").any() if "category" in df.columns else False
     rows: list[list[str]] = []
-    for _, row in df.iterrows():
+    for row in df.to_dict(orient="records"):
         cells = [
             _fmt(key, row.get(src_col) if src_col is not None else None, row)
             for key, src_col in columns
@@ -414,7 +415,7 @@ def _cta_flagged_gene_peptides(
     return pd.DataFrame(rows, columns=columns)
 
 
-def _cta_flag_rationale(genes: dict[str, float]) -> dict[str, str]:
+def _cta_flag_rationale(genes: Mapping[str, float | None]) -> dict[str, str]:
     """Current decision reasons, with historical rationale only as a fallback."""
     if not genes:
         return {}
@@ -425,17 +426,17 @@ def _cta_flag_rationale(genes: dict[str, float]) -> dict[str, str]:
     rationale = dict(zip(rows["Symbol"], rows["specificity_rationale"]))
     from .cta_selection import selection_gene_table
 
-    for row in selection_gene_table().itertuples(index=False):
-        if row.Symbol in genes:
-            classification = getattr(row, "selection_classification", None)
+    for row in selection_gene_table().to_dict(orient="records"):
+        symbol = str(row["Symbol"])
+        if symbol in genes:
+            classification = row.get("selection_classification")
             if pd.isna(classification) or not classification:
-                category = (
-                    "unassigned" if pd.isna(row.selection_category) else row.selection_category
-                )
+                sel_cat = row.get("selection_category")
+                category = "unassigned" if pd.isna(sel_cat) else sel_cat
             else:
                 category = str(classification)
-            reasons = "; ".join(row.selection_reasons)
-            rationale[row.Symbol] = f"current OncoRef category: {category}" + (
+            reasons = "; ".join(str(r) for r in row["selection_reasons"])
+            rationale[symbol] = f"current OncoRef category: {category}" + (
                 f" ({reasons})" if reasons else ""
             )
     return {
@@ -447,7 +448,7 @@ def _cta_flag_rationale(genes: dict[str, float]) -> dict[str, str]:
 
 def personalized_targets(
     hla_alleles: list[str],
-    cta_expression: dict[str, float | None] | None = None,
+    cta_expression: Mapping[str, float | None] | None = None,
     mutations: list[str] | None = None,
     viruses: list[str] | None = None,
     lengths: tuple[int, ...] = (8, 9, 10, 11),
@@ -633,10 +634,14 @@ def personalized_targets(
         norm_patient_sex = _normalize_patient_sex(patient_sex)
         norm_sex_eligibility = _normalize_sex_eligibility(sex_eligibility)
 
-    ctx_kwargs: dict[str, object] = {"mhc_species": mhc_species}
     if ensembl_release is not None:
-        ctx_kwargs["ensembl_release"] = ensembl_release
-    ctx = resolve_species_context(host_species, **ctx_kwargs)
+        ctx = resolve_species_context(
+            host_species,
+            mhc_species=mhc_species,
+            ensembl_release=ensembl_release,
+        )
+    else:
+        ctx = resolve_species_context(host_species, mhc_species=mhc_species)
     resolved_ensembl_release = int(ctx.ensembl_release) if ctx.ensembl_release is not None else 112
 
     has_host_flags = any(
@@ -682,12 +687,13 @@ def personalized_targets(
             allow_incomplete_scope=allow_incomplete_scope,
             species=ctx.host_species,
         )
+    effective_mhc_species = ctx.mhc_species or ctx.host_species
     if hla_alleles:
-        validate_alleles_for_species(hla_alleles, ctx.mhc_species)
+        validate_alleles_for_species(hla_alleles, effective_mhc_species)
     allele_caps = allele_prediction_capability(
         hla_alleles,
         predictor=predictor,
-        mhc_species=ctx.mhc_species,
+        mhc_species=effective_mhc_species,
         capability_table=capability_table,
     )
 
@@ -1177,23 +1183,21 @@ def personalized_targets(
 
     # ── Viral peptides ──────────────────────────────────────────────────
     if viruses:
-        if require_human_exclusive_viral:
-            if ctx.is_human_host and host_proteins is None:
-                from .viral import human_exclusive_viral_peptides as _viral_peps
-            else:
-                from .viral import host_exclusive_viral_peptides as _viral_peps
-        else:
-            from .viral import viral_peptides as _viral_peps
+        from .viral import (
+            host_exclusive_viral_peptides,
+            human_exclusive_viral_peptides,
+            viral_peptides,
+        )
 
         for vk in viruses:
             _report(f"Generating viral peptides for {vk}...")
             if require_human_exclusive_viral:
                 if ctx.is_human_host and host_proteins is None:
-                    vdf = _viral_peps(
+                    vdf = human_exclusive_viral_peptides(
                         virus=vk, lengths=lengths, ensembl_release=resolved_ensembl_release
                     )
                 else:
-                    vdf = _viral_peps(
+                    vdf = host_exclusive_viral_peptides(
                         virus=vk,
                         lengths=lengths,
                         ensembl_release=resolved_ensembl_release,
@@ -1201,7 +1205,7 @@ def personalized_targets(
                         host_proteins=host_proteins,
                     )
             else:
-                vdf = _viral_peps(virus=vk, lengths=lengths)
+                vdf = viral_peptides(virus=vk, lengths=lengths)
             if not vdf.empty:
                 frames.append(
                     pd.DataFrame(
@@ -1221,8 +1225,9 @@ def personalized_targets(
         from .fusions import fusion_junction_peptides
 
         _report("Generating junction-spanning peptides for supplied fusion breakpoints...")
+        fusions_input = fusions if isinstance(fusions, pd.DataFrame) else list(fusions)
         fdf = fusion_junction_peptides(
-            fusions,
+            fusions_input,
             lengths=lengths,
             ensembl_release=resolved_ensembl_release,
             require_host_exclusive=require_host_exclusive_fusions,
@@ -1486,7 +1491,7 @@ def _attach_ms_evidence(
         summarize_ms_attribution,
     )
 
-    defaults: dict[str, object] = {
+    defaults: dict[str, str | int | bool] = {
         "ms_evidence_status": "not_loaded" if skip_ms_evidence else "no_match",
         "ms_attribution_tier": EVIDENCE_UNAVAILABLE if skip_ms_evidence else NO_MS_MATCH,
         "ms_hit_count": 0,
@@ -1510,7 +1515,7 @@ def _attach_ms_evidence(
     else:
         from .ms_evidence import load_public_ms_hits
 
-        hit_kwargs = {
+        hit_kwargs: dict[str, Any] = {
             "peptides": set(combined["peptide"].unique()),
             "iedb_path": iedb_path,
             "cedar_path": cedar_path,
@@ -1601,7 +1606,11 @@ def _apply_predicted_restriction_attribution(
     )
 
     t3_cut = PRESENTATION_PERCENTILE_THRESHOLDS[2]
-    pct = pd.to_numeric(combined.get("presentation_percentile"), errors="coerce")
+    pct = (
+        pd.to_numeric(combined["presentation_percentile"], errors="coerce")
+        if "presentation_percentile" in combined.columns
+        else pd.Series(np.nan, index=combined.index, dtype="float64")
+    )
     pred_rows = combined.loc[
         pct.le(t3_cut)
         & combined["best_allele"].notna()
@@ -1682,13 +1691,21 @@ def _assign_tiers(combined: pd.DataFrame) -> pd.DataFrame:
     t1_cut, t2_cut, t3_cut = PRESENTATION_PERCENTILE_THRESHOLDS
     idx = combined.index
 
-    pct = pd.to_numeric(combined.get("presentation_percentile"), errors="coerce")
+    pct = (
+        pd.to_numeric(combined["presentation_percentile"], errors="coerce")
+        if "presentation_percentile" in combined.columns
+        else pd.Series(np.nan, index=idx, dtype="float64")
+    )
     ms_cancer = (
         combined["ms_in_cancer"].astype(bool)
         if "ms_in_cancer" in combined.columns
         else pd.Series(False, index=idx)
     )
-    ms_hits = pd.to_numeric(combined.get("ms_hit_count", 0), errors="coerce").fillna(0)
+    ms_hits = (
+        pd.to_numeric(combined["ms_hit_count"], errors="coerce").fillna(0)
+        if "ms_hit_count" in combined.columns
+        else pd.Series(0, index=idx, dtype="int64")
+    )
     category = combined["category"].astype(str)
     non_self_category = category.isin(("mutant", "viral", "fusion"))
 
@@ -1703,12 +1720,14 @@ def _assign_tiers(combined: pd.DataFrame) -> pd.DataFrame:
 
     # Vectorized tier_reason assembly — prefix + per-tier driver, chained .mask
     t1_driver = pd.Series(
-        np.where(ms_cancer.to_numpy(), "cancer_ms", category.to_numpy()), index=idx
+        np.where(ms_cancer.to_numpy(), "cancer_ms", category.to_numpy()), index=idx, dtype=str
     )
     t2_driver = pd.Series(
-        np.where(non_self_category.to_numpy(), category.to_numpy(), "any_ms"), index=idx
+        np.where(non_self_category.to_numpy(), category.to_numpy(), "any_ms"), index=idx, dtype=str
     )
-    t4_driver = pd.Series(np.where(pct.isna().to_numpy(), "unscored", "below_threshold"), index=idx)
+    t4_driver = pd.Series(
+        np.where(pct.isna().to_numpy(), "unscored", "below_threshold"), index=idx, dtype=str
+    )
     reasons = t4_driver.copy()
     reasons = reasons.mask(tier == 3, "presentation_only")
     reasons = reasons.mask(tier == 2, "moderate_presentation+" + t2_driver)

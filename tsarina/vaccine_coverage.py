@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import pandas as pd
 
@@ -37,7 +38,7 @@ def paired_target_coverage(targets, pairs, supported_alleles, missing_mass=0.0):
         raise ValueError("Repeated observed dogs cannot inflate coverage")
     total = sum(p["weight"] for p in pairs)
     scale = (1 - missing_mass) / total if total else 0.0
-    rows = []
+    rows: list[dict[str, Any]] = []
     for pair in pairs:
         genotype = set(pair["alleles"])
         unsupported = genotype - set(supported_alleles)
@@ -71,7 +72,7 @@ def paired_target_coverage(targets, pairs, supported_alleles, missing_mass=0.0):
                 "expression_targets_upper": len(rna_upper),
             }
         )
-    result = {
+    result: dict[str, Any] = {
         "n_pairs": len(pairs),
         "missing_mass": missing_mass,
         "unsupported_genotype_mass": sum(r["weight"] for r in rows if r["genotype_unassessed"]),

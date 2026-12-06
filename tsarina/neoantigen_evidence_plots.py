@@ -80,7 +80,7 @@ def load_vaccine_peptide_table(path: str | Path) -> pd.DataFrame:
     """
     raw = pd.read_csv(path, sep="\t", dtype=str, keep_default_na=False)
     rows = []
-    for _, r in raw.iterrows():
+    for r in raw.to_dict(orient="records"):
         gene = str(r.get("Gene Target", "")).strip()
         if not gene:
             continue
@@ -114,10 +114,10 @@ def _minimal_epitope_for_gene(df: pd.DataFrame, gene: str) -> tuple[str, bool] |
     """
     minimal = df[(df["gene"] == gene) & (df["construct"] == "mRNA_minimal")]
     if not minimal.empty:
-        return minimal.loc[minimal["peptide"].str.len().idxmin(), "peptide"], True
+        return str(minimal["peptide"].iloc[int(minimal["peptide"].str.len().argmin())]), True
     elispot = df[(df["gene"] == gene) & (df["construct"] == "JLF_elispot")]
     if not elispot.empty:
-        return elispot.loc[elispot["peptide"].str.len().idxmin(), "peptide"], False
+        return str(elispot["peptide"].iloc[int(elispot["peptide"].str.len().argmin())]), False
     return None
 
 
@@ -149,15 +149,14 @@ def ms_evidence_for_peptides(
 
     windows: set[str] = set()
     window_source: dict[str, list[tuple[str, str, int, int]]] = {}
-    for _, row in df.iterrows():
-        seq = row["peptide"]
+    for gene, seq in zip(df["gene"], df["peptide"]):
         for length in window_lengths:
             if len(seq) < length:
                 continue
             for start in range(len(seq) - length + 1):
                 w = seq[start : start + length]
                 windows.add(w)
-                window_source.setdefault(w, []).append((row["gene"], seq, start, length))
+                window_source.setdefault(w, []).append((gene, seq, start, length))
 
     if not windows:
         return pd.DataFrame(), {}
@@ -235,11 +234,11 @@ def _window_summary(hits: pd.DataFrame) -> dict[str, dict]:
         return {}
     hits = hits.copy()
     hits["category"] = hits.apply(_categorize_hit, axis=1)
-    out = {}
+    out: dict[str, dict] = {}
     for pep, grp in hits.groupby("peptide"):
         tissue_values = grp["source_tissue"].astype("string").fillna("")
         tissues = sorted(set(tissue_values.replace("", "(unspecified)")))
-        out[pep] = {
+        out[str(pep)] = {
             "n": len(grp),
             "categories": grp["category"].value_counts().to_dict(),
             "tissues": tissues,

@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from typing import Any
 
 from .cli_common import add_iedb_cedar_args, add_predictor_arg
 from .cli_common import flatten_multi as _flatten_multi
@@ -127,7 +128,7 @@ def _load_fusions_file(path_str: str) -> list[dict[str, object]]:
         )
     sep = "\t" if suffix in (".tsv", ".tab") else ","
     df = pd.read_csv(p, sep=sep)
-    return [dict(row) for row in df.to_dict(orient="records")]
+    return [{str(k): v for k, v in row.items()} for row in df.to_dict(orient="records")]
 
 
 def _parse_hla(raw: list[str]) -> list[str]:
@@ -501,7 +502,7 @@ def handle(args: argparse.Namespace) -> None:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
 
-    extra_kwargs: dict[str, object] = {}
+    extra_kwargs: dict[str, Any] = {}
     if fusion_records:
         extra_kwargs["fusions"] = fusion_records
         extra_kwargs["require_host_exclusive_fusions"] = getattr(

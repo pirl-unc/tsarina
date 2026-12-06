@@ -222,7 +222,7 @@ def plot_confidence_vs_ms_restriction(genes=None, ax=None, figsize=(5.0, 3.2)):
     for cat in MS_RESTRICTION_VALUES:
         if cat not in cross.columns or cross[cat].sum() == 0:
             continue
-        vals = cross[cat].values.astype(float)
+        vals = cross[cat].to_numpy(dtype=float)
         ax.bar(
             x,
             vals,

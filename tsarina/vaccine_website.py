@@ -10,6 +10,7 @@ from collections import Counter
 from datetime import date
 from hashlib import sha256
 from pathlib import Path
+from typing import Any
 from xml.etree import ElementTree
 
 import pandas as pd
@@ -137,10 +138,10 @@ def _payload(result, destination):
         )
         p["map_file"] = f"protein-map-{sha256(key.encode()).hexdigest()[:12]}.svg"
         proteins.append(p)
-    cancers = []
+    cancers: list[dict[str, Any]] = []
     for category, group in cancer.groupby("burden_category"):
         row = group.iloc[0]
-        entry = {
+        entry: dict[str, Any] = {
             "category": category,
             "mortality_pct": float(row.world_mortality_pct),
             "incidence_pct": float(row.world_incidence_pct),
@@ -243,12 +244,13 @@ def _payload(result, destination):
     from .vaccine_website_figures import coverage_figures
 
     coverage_figures(data, result, destination)
-    data["figure_dimensions"] = {}
+    figure_dimensions: dict[str, list[float]] = {}
     for file in destination.glob("*.svg"):
         box = ElementTree.parse(file).getroot().get("viewBox")
         if box:
             _, _, width, height = map(float, box.split())
-            data["figure_dimensions"][file.name] = [width, height]
+            figure_dimensions[file.name] = [width, height]
+    data["figure_dimensions"] = figure_dimensions
     # Preserve complete provenance rows while keeping static bundles compact.
     for file in destination.glob("*.csv"):
         if file.stat().st_size >= 1024 * 1024:
