@@ -364,7 +364,7 @@ def _reference_overlapping_peptides(
 
     from pyensembl import EnsemblRelease
 
-    from .gene_sets import is_coding_gene, is_coding_transcript
+    from .gene_sets import CODING_GENE_BIOTYPES, is_coding_gene, is_coding_transcript
 
     is_human = str(species).strip().lower() in ("human", "homo_sapiens", "homo sapiens")
     ensembl = (
@@ -373,6 +373,83 @@ def _reference_overlapping_peptides(
         else EnsemblRelease(ensembl_release, species=species)
     )
     excluded = frozenset(exclude_gene_ids) if exclude_gene_ids else frozenset()
+    allowed_genes = frozenset(gene_ids) if gene_ids is not None else None
+
+    # Fast bulk path for real pyensembl releases: one SQLite CDS query + direct
+    # protein FASTA scan (avoids ~20k per-gene SQLite round-trips, ~100x faster).
+    db_obj = getattr(ensembl, "db", None)
+    db_path = getattr(db_obj, "local_db_path", None) if db_obj is not None else None
+    prot_seqs_obj = getattr(ensembl, "protein_sequences", None)
+    fasta_dict = (
+        getattr(prot_seqs_obj, "fasta_dictionary", None) if prot_seqs_obj is not None else None
+    )
+    if isinstance(db_path, str) and isinstance(fasta_dict, dict) and fasta_dict:
+        import sqlite3
+
+        try:
+            con = sqlite3.connect(db_path)
+            try:
+                cds_rows = con.execute(
+                    "SELECT DISTINCT protein_id, gene_id, gene_biotype, transcript_biotype "
+                    "FROM CDS WHERE protein_id != ''"
+                ).fetchall()
+            finally:
+                con.close()
+        except sqlite3.Error:
+            cds_rows = None
+
+        if cds_rows is not None:
+            target_pids: set[str] = set()
+            for pid, gid, g_bio, t_bio in cds_rows:
+                if excluded and gid in excluded:
+                    continue
+                if allowed_genes is not None:
+                    if gid not in allowed_genes:
+                        continue
+                elif str(g_bio) not in CODING_GENE_BIOTYPES:
+                    continue
+                if str(t_bio) not in CODING_GENE_BIOTYPES:
+                    continue
+                target_pids.add(pid)
+                if "." in pid:
+                    target_pids.add(pid.split(".", 1)[0])
+
+            seqs_to_scan = [
+                seq
+                for pid, seq in fasta_dict.items()
+                if seq and (pid in target_pids or pid.split(".", 1)[0] in target_pids)
+            ]
+            seen: set[str] = set()
+            try:
+                import importlib
+
+                ac = importlib.import_module("ahocorasick")
+            except ImportError:
+                ac = None
+
+            if ac is not None:
+                automaton = ac.Automaton()
+                for pep in candidate_peptides:
+                    if pep and len(pep) in lengths:
+                        automaton.add_word(pep, pep)
+                automaton.make_automaton()
+                for protein in seqs_to_scan:
+                    for _, matched in automaton.iter(protein):
+                        seen.add(matched)
+                    if len(seen) == len(candidate_peptides):
+                        break
+            else:
+                for protein in seqs_to_scan:
+                    protein_len = len(protein)
+                    for length in lengths:
+                        end = protein_len - length + 1
+                        for i in range(end):
+                            peptide = protein[i : i + length]
+                            if peptide in candidate_peptides:
+                                seen.add(peptide)
+                    if len(seen) == len(candidate_peptides):
+                        break
+            return seen
 
     def reference_genes():
         if gene_ids is None:
