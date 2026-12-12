@@ -12,8 +12,8 @@
 
 """Human Protein Atlas tissue expression enrichment for CTA gene evidence.
 
-Ingests raw HPA data files (proteinatlas.tsv, normal_tissue.tsv,
-rna_tissue_consensus.tsv) and computes tissue restriction columns per
+Uses the HPA bulk summary (proteinatlas.tsv) or preloaded evidence
+columns to compute tissue restriction columns per
 gene: per-tissue nTPM maps/sets, protein support rankings, and
 core-restriction flags.
 
@@ -28,7 +28,6 @@ Typical usage::
     df = enrich_hpa_evidence(
         gene_df=my_gene_dataframe,
         hpa_bulk_path="proteinatlas.tsv.zip",
-        hpa_rna_path="rna_tissue_consensus.tsv.zip",
     )
 """
 
@@ -116,18 +115,26 @@ def enrich_hpa_evidence(
     hpa_bulk_path
         Path to HPA ``proteinatlas.tsv`` (bulk summary with RNA tissue
         specificity, tissue distribution, nTPM strings).
-    hpa_rna_path
-        Path to HPA ``rna_tissue_consensus.tsv`` (per-tissue nTPM values).
-        Optional -- if not provided, uses the nTPM strings from bulk.
-    hpa_protein_path
-        Path to HPA ``normal_tissue.tsv`` (IHC protein expression).
-        Optional.
+    hpa_rna_path, hpa_protein_path
+        Separate RNA and protein files are unsupported. Passing either
+        path raises ValueError. Supply the bulk summary or preload
+        ``RNA tissue specific nTPM`` and ``protein_strict_expression`` in gene_df.
 
     Returns
     -------
     pd.DataFrame
         Input DataFrame with additional HPA evidence columns.
     """
+    unsupported = []
+    if hpa_rna_path is not None:
+        unsupported.append("hpa_rna_path")
+    if hpa_protein_path is not None:
+        unsupported.append("hpa_protein_path")
+    if unsupported:
+        raise ValueError(
+            f"Unsupported HPA inputs: {', '.join(unsupported)}. "
+            "Use hpa_bulk_path or preload evidence columns in gene_df."
+        )
     df = gene_df.copy()
 
     # ── Merge HPA bulk annotations ──────────────────────────────────────
