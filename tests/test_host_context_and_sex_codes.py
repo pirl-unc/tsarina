@@ -309,8 +309,9 @@ def test_allow_incomplete_scope_ectopic_replicated_and_cross_species_transcripts
     open_ctas = CTA_selection(category="CTA", host_context=preg_open, filter_host=True)
     assert len(closed_ctas) == 0
     assert len(open_ctas) >= 100
-    assert "NY-ESO-1" in set(open_ctas["label"])
+    assert "PRM1" in set(open_ctas["label"])
     assert "PLAC1" not in set(open_ctas["label"])
+    assert "NY-ESO-1" not in set(open_ctas["label"])
 
     # ectopic_only and replicated_only filters across human, mouse, and dog
     all_human = CTA_selection(category="CTA")
