@@ -309,3 +309,65 @@ def test_cancer_specific_viral_peptides_reuses_non_cta_frozenset(monkeypatch):
 
     assert len(received_gene_ids) == 1
     assert received_gene_ids[0] is peptides._non_cta_gene_ids(112)
+
+
+def test_reference_overlapping_peptides_fast_sqlite_fasta_path(tmp_path, monkeypatch):
+    """Fast bulk SQLite + FASTA path matches expected coding/exclude/gene_ids filtering (#277)."""
+    import sqlite3
+    from types import SimpleNamespace
+
+    db_path = tmp_path / "ensembl.db"
+    con = sqlite3.connect(db_path)
+    con.execute(
+        "CREATE TABLE CDS (protein_id TEXT, gene_id TEXT, gene_biotype TEXT, transcript_biotype TEXT)"
+    )
+    con.executemany(
+        "INSERT INTO CDS VALUES (?, ?, ?, ?)",
+        [
+            ("ENSP0001.1", "ENSG_NONCTA", "protein_coding", "protein_coding"),
+            ("ENSP0002.1", "ENSG_EXCL", "protein_coding", "protein_coding"),
+            ("ENSP0003.1", "ENSG_PSEUDO", "processed_pseudogene", "processed_pseudogene"),
+        ],
+    )
+    con.commit()
+    con.close()
+
+    fake_ensembl = SimpleNamespace(
+        db=SimpleNamespace(local_db_path=str(db_path)),
+        protein_sequences=SimpleNamespace(
+            fasta_dictionary={
+                "ENSP0001": "MAAAABBBBCCCC",
+                "ENSP0002": "MDDDDEEEEFFFF",
+                "ENSP0003": "MGGGGHHHHIIII",
+            }
+        ),
+    )
+    monkeypatch.setattr("pyensembl.EnsemblRelease", lambda *a, **kw: fake_ensembl)
+
+    candidates = {"AAAABBBB", "DDDDEEEE", "GGGGHHHH", "ZZZZYYYY"}
+    found = peptides._reference_overlapping_peptides(
+        candidates,
+        lengths=(8,),
+        species="human",
+        ensembl_release=115,
+        exclude_gene_ids=frozenset({"ENSG_EXCL"}),
+    )
+    assert found == {"AAAABBBB"}
+
+    # Verify fallback without ahocorasick matches identically
+    real_import = __import__("importlib").import_module
+
+    def _no_ac(name, *args, **kwargs):
+        if name == "ahocorasick":
+            raise ImportError("no ahocorasick")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr("importlib.import_module", _no_ac)
+    found_fallback = peptides._reference_overlapping_peptides(
+        candidates,
+        lengths=(8,),
+        species="human",
+        ensembl_release=115,
+        gene_ids=frozenset({"ENSG_EXCL"}),
+    )
+    assert found_fallback == {"DDDDEEEE"}
