@@ -110,7 +110,7 @@ def test_oncoref_152_curation_reclassifications_and_evidence_fields():
     assert ev.loc["PLAC1", "selection_nuclear_rna_caution"]
     assert ev.loc["DUX4", "selection_rare_cell_status"] == "nuclear_only"
     assert ev.loc["DUX4", "selection_sex_restriction_code"] == "CTA-P"
-    assert ev.loc["LALBA", "selection_cta_tier"] == "extended_only"
+    assert ev.loc["LALBA", "selection_cta_tier"] == "core_with_extended_exposure"
     assert ev.loc["LALBA", "selection_sex_restriction_code"] == "CTA-F"
     assert ev.loc["PRM2", "selection_category"] == "Reproductive Antigen only"
     assert ev.loc["PRM2", "selection_sex_restriction_code"] == "RA-M-only"
