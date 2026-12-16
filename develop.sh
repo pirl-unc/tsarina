@@ -41,7 +41,7 @@ fi
 # Prediction backends (mhcflurry, mhctools, topiary) are deliberately absent --
 # they are optional extras, and pinning their dev trees here would make a
 # scoring change look like a tsarina change.
-SIBLINGS=(hitlist oncoref mhcgnomes pyensembl datacache gtfparse serializable sercol)
+SIBLINGS=(hitlist oncoref mhcgnomes pyensembl datacache gtfparse serializable)
 SIBLING_ROOT="${SIBLING_ROOT:-..}"
 INSTALL_ARGS=(-e ".[dev]")
 for sibling in "${SIBLINGS[@]}"; do
@@ -86,7 +86,7 @@ else:
             "none remain, then re-run this script."
         )
 
-SIBLING_NAMES = "hitlist oncoref mhcgnomes pyensembl datacache gtfparse serializable sercol"
+SIBLING_NAMES = "hitlist oncoref mhcgnomes pyensembl datacache gtfparse serializable"
 
 print()
 print("Resolved dependencies whose code decides tsarina's output:")

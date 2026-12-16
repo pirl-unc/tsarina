@@ -29,6 +29,44 @@ echo "Running ruff format check..."
 "${RUFF}" format --check $SOURCES
 
 echo "Running ty check..."
-"${TY}" check --error-on-warning --python "${PYTHON_EXE}" tsarina
+TY_EXTRA_ARGS=()
+while IFS= read -r editable_root; do
+    if [ -n "${editable_root}" ]; then
+        TY_EXTRA_ARGS+=(--extra-search-path "${editable_root}")
+    fi
+done < <("${PYTHON_EXE}" - <<'PY'
+import importlib.metadata as m
+import json
+from pathlib import Path
+from urllib.parse import urlparse
+from urllib.request import url2pathname
+
+cwd = Path.cwd().resolve()
+seen = set()
+for dist in m.distributions():
+    raw = dist.read_text("direct_url.json")
+    if not raw:
+        continue
+    try:
+        info = json.loads(raw)
+    except ValueError:
+        continue
+    if not (info.get("dir_info") or {}).get("editable"):
+        continue
+    url = info.get("url", "")
+    if not url.startswith("file://"):
+        continue
+    root = Path(url2pathname(urlparse(url).path)).resolve()
+    if root == cwd or not root.is_dir():
+        continue
+    candidates = [root / "src", root] if (root / "src").is_dir() else [root]
+    for path in candidates:
+        key = str(path)
+        if key not in seen:
+            seen.add(key)
+            print(key)
+PY
+)
+"${TY}" check --error-on-warning --python "${PYTHON_EXE}" ${TY_EXTRA_ARGS[@]+"${TY_EXTRA_ARGS[@]}"} tsarina
 
 echo "All checks passed!"
