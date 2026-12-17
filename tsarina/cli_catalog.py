@@ -176,6 +176,7 @@ def collect_status() -> dict[str, object]:
             "human_cta_tiers": tier_counts,
             "ms_overlay_matches_selection": bool(overlay_matches),
             "ms_overlay_policy_ids": overlay_meta.get("cta_selection_policy_ids", []),
+            "ms_overlay_condition_policy": overlay_meta.get("condition_policy"),
         },
         "hitlist": {
             "version": _pkg_version("hitlist"),
@@ -204,11 +205,14 @@ def format_status(status: dict[str, Any]) -> str:
 
     policies = ", ".join(oncoref_info["policy_ids"]) or "unknown"
     tiers = ", ".join(f"{k}={v}" for k, v in oncoref_info["human_cta_tiers"].items())
+    overlay_policy = oncoref_info.get("ms_overlay_condition_policy")
     overlay_state = (
         "current"
         if oncoref_info["ms_overlay_matches_selection"]
         else f"predates selection ({', '.join(oncoref_info['ms_overlay_policy_ids']) or 'unknown'})"
     )
+    if overlay_policy:
+        overlay_state = f"{overlay_state} ({overlay_policy})"
 
     if hitlist_info["observations_built"]:
         rows = hitlist_info["observations_rows"]

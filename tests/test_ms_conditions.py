@@ -837,3 +837,56 @@ def test_cli_parsers_and_handlers_wire_ms_condition_scope(tmp_path):
         cli_vaccine.handle(args_vac)
     assert len(captured) == 1
     assert captured[0].ms_condition_scope == "exclude_perturbed"
+
+
+def test_tiers_import_does_not_require_legacy_oncoref_cta(monkeypatch):
+    """Importing tsarina.tiers and running aggregate_gene_ms_safety never imports oncoref.cta."""
+    import importlib
+    import sys
+
+    monkeypatch.setitem(sys.modules, "oncoref.cta", None)
+    monkeypatch.setitem(sys.modules, "oncoref._legacy.cta", None)
+    import tsarina.tiers as tiers_mod
+
+    reloaded = importlib.reload(tiers_mod)
+    assert reloaded.MS_RESTRICTION_VALUES[0] == "CANCER_ONLY"
+
+
+def test_status_surfaces_overlay_condition_policy():
+    """tsarina status JSON and terminal output include ms_overlay_condition_policy."""
+    from tsarina.cli_catalog import collect_status, format_status
+
+    status = collect_status()
+    assert status["oncoref"]["ms_overlay_condition_policy"] == (
+        "exclude_unprofiled_and_engineered_antigen"
+    )
+    rendered = format_status(status)
+    assert "exclude_unprofiled_and_engineered_antigen" in rendered
+
+
+def test_vaccine_report_surfaces_ms_condition_scope_and_rejections():
+    """_condition_rejection_summary formats condition rejection counts distinctly from modality."""
+    from tsarina.vaccine_report import _condition_rejection_summary
+
+    empty_res = {"source_tables": {}}
+    assert _condition_rejection_summary(empty_res) == "0 condition-rejected observations"
+
+    mixed_res = {
+        "source_tables": {
+            "rejected_ms_observations": pd.DataFrame(
+                {
+                    "peptide": ["P1", "P2", "P3", "P4"],
+                    "rejection_reason": [
+                        "binding_assay",
+                        "exogenous_pulsed_antigen",
+                        "unprofiled_arm",
+                        "exogenous_pulsed_antigen",
+                    ],
+                }
+            )
+        }
+    }
+    summary = _condition_rejection_summary(mixed_res)
+    assert summary == (
+        "3 condition-rejected observation(s): exogenous_pulsed_antigen=2, unprofiled_arm=1"
+    )

@@ -12,15 +12,15 @@
 
 """Reusable restriction-aware MS evidence attribution across target families (#216).
 
-Delegates tiering, MHC token parsing, positive-MS admission, canonical organ
-classification, CEDAR mutation claims, species axes, and antigen-expression
-provenance directly to Hitlist's :func:`hitlist.aggregate.attribute_peptides`
-and :func:`hitlist.aggregate.summarize_peptide_attribution`
-(pirl-unc/hitlist#1015, #1016, #1019, #1031), adding Tsarina's multi-axis
-:class:`tsarina.species.SpeciesContext` provenance, upstream predicted-restriction
-and cohort-pool gating (pirl-unc/hitlist#1062, #1064), Hitlist 2.150.0 arm-level
-perturbation/profiling enrichment and gating (pirl-unc/hitlist#1294, #1570), and
-backward-compatible summary column aliases.
+Delegates tiering, MHC token parsing, positive-MS admission, predicted-restriction
+and cohort-pool gating, canonical organ classification, CEDAR mutation claims,
+species axes, and antigen-expression provenance directly to Hitlist's
+:func:`hitlist.aggregate.attribute_peptides` and
+:func:`hitlist.aggregate.summarize_peptide_attribution`
+(pirl-unc/hitlist#1015, #1016, #1019, #1031, #1062, #1064), adding Tsarina's
+multi-axis :class:`tsarina.species.SpeciesContext` provenance, Hitlist 2.150.0
+arm-level perturbation/profiling enrichment and gating (pirl-unc/hitlist#1294,
+#1570), and backward-compatible summary column aliases.
 """
 
 from __future__ import annotations
@@ -108,34 +108,24 @@ def _prepare_observations_for_attribution(
     *,
     condition_scope: str = "all",
 ) -> tuple[pd.DataFrame | None, pd.DataFrame | None]:
-    """Enrich conditions, apply condition gating, and sanitize restrictions before attribution.
+    """Enrich arm-level conditions and apply condition gating before attribution.
 
-    - Enriches observations with Hitlist 2.150.0 arm-level perturbation,
-      control-role, profiling, and antigen-expression provenance
-      (:func:`tsarina.ms_conditions.filter_ms_conditions`, pirl-unc/hitlist#1294,
-      #1570), always dropping explicitly unprofiled arms (``arm_profiled == "false"``)
-      and applying *condition_scope*.
-    - Until pirl-unc/hitlist#1062 lands natively in ``hitlist.aggregate``, ensures:
-      ``is_predicted_restriction=True`` rows are never promoted to
-      ``exact_requested_mhc``, and ``pooled_or_over_diploid`` cohort-pool
-      ``mhc_allele_set`` values do not enter single-donor ``donor_set_ambiguous``.
+    Predicted-restriction and cohort-pool gating are handled natively by
+    :func:`hitlist.aggregate.attribute_peptides` (pirl-unc/hitlist#1062, #1064,
+    native in Hitlist >=2.150.0). This step enriches Hitlist 2.150.0 arm-level
+    perturbation, control-role, profiling, and antigen-expression provenance
+    (:func:`tsarina.ms_conditions.filter_ms_conditions`, pirl-unc/hitlist#1294,
+    #1570), always dropping explicitly unprofiled arms (``arm_profiled == "false"``)
+    and applying *condition_scope*.
 
     Returns ``(prepared_observations, provenance_lookup)`` where
-    *provenance_lookup* carries per-observation restriction, condition, and
-    source-flag provenance for re-attachment onto the attributed frame if
-    Hitlist did not propagate them natively.
+    *provenance_lookup* carries per-observation condition and source-flag
+    provenance for re-attachment onto the attributed frame until Hitlist
+    propagates them natively (pirl-unc/hitlist#1570).
     """
     scope = validate_condition_scope(condition_scope)
     if observations is None or observations.empty:
         return observations, None
-
-    from .spanning import (
-        _NON_SAMPLE_GENOTYPE_COMPLETENESS,
-        _is_predicted_restriction_row,
-        _row_allele_set_completeness,
-        _row_restriction_evidence,
-        _row_restriction_evidence_code,
-    )
 
     conditioned = filter_ms_conditions(
         observations,
@@ -145,42 +135,8 @@ def _prepare_observations_for_attribution(
     if conditioned.empty:
         return conditioned, None
 
-    has_pred_cols = bool(
-        {
-            "is_predicted_restriction",
-            "restriction_evidence",
-            "mhc_restriction_evidence_code",
-            "restriction_evidence_code",
-        }
-        & set(conditioned.columns)
-    )
-    has_comp_cols = bool(
-        {"mhc_allele_set_completeness", "mhc_bag_completeness"} & set(conditioned.columns)
-    )
-
-    sanitized = conditioned.copy()
     prov_rows: list[dict[str, object]] = []
-    modified = False
-
-    for idx, row in zip(conditioned.index, conditioned.to_dict(orient="records")):
-        is_pred = _is_predicted_restriction_row(row) if has_pred_cols else False
-        ev_source = _row_restriction_evidence(row) if has_pred_cols else ""
-        ev_code = _row_restriction_evidence_code(row) if has_pred_cols else ""
-        comp = _row_allele_set_completeness(row) if has_comp_cols else ""
-        is_pool = comp in _NON_SAMPLE_GENOTYPE_COMPLETENESS
-
-        if is_pool and "mhc_allele_set" in sanitized.columns:
-            sanitized.at[idx, "mhc_allele_set"] = ""
-            modified = True
-
-        effective_restriction = _clean_key_str(row.get("mhc_restriction"))
-        if is_pred and "mhc_restriction" in sanitized.columns:
-            mhc_cls = str(row.get("mhc_class", "") or "").strip().upper()
-            class_label = "HLA class II" if mhc_cls == "II" else "HLA class I"
-            sanitized.at[idx, "mhc_restriction"] = class_label
-            effective_restriction = class_label
-            modified = True
-
+    for row in conditioned.to_dict(orient="records"):
         prov_rows.append(
             {
                 "peptide": _clean_key_str(row.get("peptide")).upper(),
@@ -188,11 +144,8 @@ def _prepare_observations_for_attribution(
                 "assay_iri": _clean_key_str(row.get("assay_iri")),
                 "provenance_id": _clean_key_str(row.get("provenance_id")),
                 "source_tissue": _clean_key_str(row.get("source_tissue")),
-                "mhc_restriction_raw": effective_restriction,
+                "mhc_restriction_raw": _clean_key_str(row.get("mhc_restriction")),
                 "antigen_expression_mode": _clean_key_str(row.get("antigen_expression_mode")),
-                "restriction_evidence": ev_source,
-                "is_predicted_restriction": bool(is_pred),
-                "mhc_restriction_evidence_code": ev_code,
                 "arm_id": _clean_key_str(row.get("arm_id")),
                 "arm_condition_linkage": _clean_key_str(row.get("arm_condition_linkage")),
                 "intervention_type": _clean_key_str(row.get("intervention_type")),
@@ -221,12 +174,10 @@ def _prepare_observations_for_attribution(
         )
 
     prov_df = pd.DataFrame(prov_rows) if prov_rows else None
-    return (sanitized if modified else conditioned), prov_df
+    return conditioned, prov_df
 
 
 _PROV_STR_COLS: tuple[str, ...] = (
-    "restriction_evidence",
-    "mhc_restriction_evidence_code",
     "arm_id",
     "arm_condition_linkage",
     "intervention_type",
@@ -240,7 +191,6 @@ _PROV_NULLABLE_BOOL_COLS: tuple[str, ...] = (
     "is_control_arm",
 )
 _PROV_BOOL_COLS: tuple[str, ...] = (
-    "is_predicted_restriction",
     "study_has_perturbed_arms",
     "is_engineered_antigen",
     "is_perturbed_arm",
@@ -442,88 +392,20 @@ def summarize_ms_attribution(
     """Summarize observation-level attributed MS evidence to one row per target key (#216).
 
     Delegates directly to :func:`hitlist.aggregate.summarize_peptide_attribution`
-    (which guards optional organ columns and summarizes CEDAR mutation claims
-    and vital-organ counts natively as of Hitlist 2.58+, #1031), attaches
-    restriction-evidence provenance summaries (``n_predicted_restriction_observations``,
-    ``ms_restriction_evidence``), and retains Tsarina's legacy column aliases
+    (which guards optional organ columns and summarizes CEDAR mutation claims,
+    vital-organ counts, and predicted-restriction provenance natively in
+    Hitlist >=2.150.0, #1031, #1062, #1064), attaches Hitlist 2.150.0 arm-level
+    condition summaries, and retains Tsarina's legacy column aliases
     (``ms_hit_count``, ``ms_exact_mhc_hits``, ``ms_donor_set_hits``,
-    ``ms_any_mhc_hits``, ``ms_allele_count``).
+    ``ms_any_mhc_hits``, ``ms_allele_count``, ``ms_restriction_evidence``).
     """
     summary = summarize_peptide_attribution(attributed, group_cols=group_cols)
 
-    if "n_predicted_restriction_observations" not in summary.columns:
-        if (
-            not attributed.empty
-            and not summary.empty
-            and "is_predicted_restriction" in attributed.columns
-            and all(col in attributed.columns for col in group_cols)
-        ):
-            matched = (
-                attributed[attributed["ms_evidence_status"] == "matched"]
-                if "ms_evidence_status" in attributed.columns
-                else attributed
-            )
-            if not matched.empty:
-                pred_counts = (
-                    matched.assign(
-                        _pred=matched["is_predicted_restriction"].fillna(False).astype(bool)
-                    )
-                    .groupby(list(group_cols), dropna=False, sort=False)["_pred"]
-                    .sum()
-                    .rename("n_predicted_restriction_observations")
-                    .reset_index()
-                )
-                summary = summary.merge(pred_counts, on=list(group_cols), how="left")
-                summary["n_predicted_restriction_observations"] = (
-                    pd.to_numeric(summary["n_predicted_restriction_observations"], errors="coerce")
-                    .fillna(0)
-                    .astype(int)
-                )
-            else:
-                summary["n_predicted_restriction_observations"] = 0
-        else:
-            summary["n_predicted_restriction_observations"] = (
-                pd.Series(dtype=int) if summary.empty else 0
-            )
-
     if "ms_restriction_evidence" not in summary.columns:
-        if (
-            not attributed.empty
-            and not summary.empty
-            and "restriction_evidence" in attributed.columns
-            and all(col in attributed.columns for col in group_cols)
-        ):
-            matched = (
-                attributed[attributed["ms_evidence_status"] == "matched"]
-                if "ms_evidence_status" in attributed.columns
-                else attributed
+        if "restriction_evidence_values" in summary.columns:
+            summary["ms_restriction_evidence"] = (
+                summary["restriction_evidence_values"].fillna("").astype(str)
             )
-            if not matched.empty:
-                ev_summary = (
-                    matched.groupby(list(group_cols), dropna=False, sort=False)[
-                        "restriction_evidence"
-                    ]
-                    .apply(
-                        lambda s: ";".join(
-                            sorted(
-                                {
-                                    tok.strip()
-                                    for val in s.dropna()
-                                    for tok in str(val).split(";")
-                                    if tok.strip()
-                                }
-                            )
-                        )
-                    )
-                    .rename("ms_restriction_evidence")
-                    .reset_index()
-                )
-                summary = summary.merge(ev_summary, on=list(group_cols), how="left")
-                summary["ms_restriction_evidence"] = (
-                    summary["ms_restriction_evidence"].fillna("").astype(str)
-                )
-            else:
-                summary["ms_restriction_evidence"] = ""
         else:
             summary["ms_restriction_evidence"] = pd.Series(dtype=str) if summary.empty else ""
 

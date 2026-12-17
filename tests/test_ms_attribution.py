@@ -442,14 +442,15 @@ def test_attribute_ms_evidence_gates_predicted_restrictions_and_cohort_pools():
             },
         ]
     )
-    # Without Tsarina predicted_assignments:
+    # Without Tsarina predicted_assignments (native Hitlist #1062/#1064 gating):
     attributed = attribute_ms_evidence(
         ["PREDPEP01", "PREDSAMP1", "POOLPEP01"],
         obs,
         requested_alleles=["HLA-A*02:01", "HLA-B*07:02"],
     )
     by_pep = attributed.set_index("peptide")
-    assert by_pep.loc["PREDPEP01", "ms_attribution_tier"] == CLASS_OR_SEROTYPE_ONLY
+    assert by_pep.loc["PREDPEP01", "ms_attribution_tier"] == ANY_MHC_PEPTIDE
+    assert by_pep.loc["PREDPEP01", "mhc_restriction_raw"] == "HLA-A*02:01"
     assert by_pep.loc["PREDSAMP1", "ms_attribution_tier"] == DONOR_SET_AMBIGUOUS
     assert by_pep.loc["POOLPEP01", "ms_attribution_tier"] == CLASS_OR_SEROTYPE_ONLY
     assert bool(by_pep.loc["PREDPEP01", "is_predicted_restriction"]) is True
