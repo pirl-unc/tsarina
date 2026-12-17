@@ -51,6 +51,7 @@ class VaccineConfig:
     ms_support_mode: str = "presentation"
     ms_affinity_nm: float = 1000
     allow_untyped_ms: bool = False
+    ms_condition_scope: str = "endogenous_only"
     normal_ms_policy: str = "audit"
     normal_ms_atlas_dir: str | None = None
     normal_ms_min_donors: int = 1
@@ -84,6 +85,9 @@ class VaccineConfig:
         return cls(**values)
 
     def validate(self):
+        from .ms_conditions import validate_condition_scope
+
+        validate_condition_scope(self.ms_condition_scope)
         if self.species not in {"human", "canine"}:
             raise ValueError("species must be human or canine")
         if self.species == "canine":

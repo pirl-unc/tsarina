@@ -130,6 +130,15 @@ def build_parser(sub):
         action="store_true",
         help="In sample-affinity mode, permit untyped MS with predicted panel binding",
     )
+    ms_group.add_argument(
+        "--ms-condition-scope",
+        choices=["all", "endogenous_only", "exclude_perturbed", "unperturbed_control_only"],
+        default="endogenous_only",
+        help=(
+            "MS arm-condition and antigen-expression gate: endogenous_only by default "
+            "excludes unprofiled arms and exogenous/overexpressed/minigene observations"
+        ),
+    )
 
     construct_group = p.add_argument_group("Construct and junction optimization")
     construct_group.add_argument("--min-padding", type=int, default=0)
@@ -224,6 +233,7 @@ def handle(args):
             ).replace("-", "_"),
             ms_affinity_nm=args.ms_affinity_nm,
             allow_untyped_ms=args.allow_untyped_ms,
+            ms_condition_scope=getattr(args, "ms_condition_scope", "endogenous_only"),
             normal_ms_policy=args.normal_ms_policy or ("exclude" if canine else "audit"),
             normal_ms_atlas_dir=str(args.normal_ms_atlas_dir) if args.normal_ms_atlas_dir else None,
             normal_ms_min_donors=args.normal_ms_min_donors,

@@ -287,6 +287,18 @@ def _configure_parser(p: argparse.ArgumentParser) -> argparse.ArgumentParser:
             "'Unsafe' (default) or conservative 'Unsafe|Other'."
         ),
     )
+    ms_group.add_argument(
+        "--ms-condition-scope",
+        choices=("all", "endogenous_only", "exclude_perturbed", "unperturbed_control_only"),
+        default="endogenous_only",
+        help=(
+            "Filter panel MS observations by Hitlist 2.150.0 arm-condition and "
+            "antigen-expression provenance: 'endogenous_only' by default "
+            "excludes unprofiled arms and exogenous/overexpressed/minigene rows; "
+            "'all' retains engineered rows; 'exclude_perturbed' drops perturbed "
+            "arms; 'unperturbed_control_only' requires verified unperturbed control arms."
+        ),
+    )
     add_iedb_cedar_args(ms_group)
 
     out_group = p.add_argument_group("Grouping and output formatting")
@@ -466,6 +478,7 @@ def handle(args: argparse.Namespace) -> None:
         screen_near_self_1mm=getattr(args, "screen_near_self_1mm", False),
         max_near_self_1mm_matches=getattr(args, "max_near_self_1mm_matches", None),
         near_self_background=getattr(args, "near_self_background", "Unsafe"),
+        ms_condition_scope=getattr(args, "ms_condition_scope", "endogenous_only"),
     )
 
     if args.format == "table":

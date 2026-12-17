@@ -504,6 +504,7 @@ def sample_affinity_support(hits, scores, alleles, cutoff, allow_untyped):
     observed peptide remains the evidence unit; nested peptide inference is not
     used. Study-wide allele pools are not individual sample genotypes.
     """
+    from .ms_conditions import CONDITION_PROVENANCE_COLUMNS, enrich_ms_conditions
     from .spanning import (
         _add_evidence,
         _exact_hla_alleles,
@@ -515,9 +516,13 @@ def sample_affinity_support(hits, scores, alleles, cutoff, allow_untyped):
         _row_restriction_evidence_code,
     )
 
+    if not hits.empty and not (set(CONDITION_PROVENANCE_COLUMNS) <= set(hits.columns)):
+        hits = enrich_ms_conditions(hits)
+
     lookup = scores.set_index(["peptide", "allele"])
     stats, assignments = {}, []
-    for _, row in hits.iterrows():
+    for row in hits.to_dict(orient="records"):
+        peptide = str(row["peptide"])
         restriction = _exact_hla_alleles(row.get("mhc_restriction", ""))
         is_predicted = _is_predicted_restriction_row(row)
         ev_source = _row_restriction_evidence(row)
@@ -543,13 +548,13 @@ def sample_affinity_support(hits, scores, alleles, cutoff, allow_untyped):
         for allele in alleles:
             if sample and allele not in sample:
                 continue
-            affinity = float(lookup.loc[(row.peptide, allele), "affinity_nm"])
+            affinity = float(lookup.loc[(peptide, allele), "affinity_nm"])
             if affinity >= cutoff:
                 continue
-            _add_evidence(stats, (row.peptide, allele, tier), row)
+            _add_evidence(stats, (peptide, allele, tier), row)
             assignments.append(
                 {
-                    "peptide": row.peptide,
+                    "peptide": peptide,
                     "allele": allele,
                     "evidence_tier": tier,
                     "sample_alleles": ";".join(sorted(sample)),
@@ -557,6 +562,10 @@ def sample_affinity_support(hits, scores, alleles, cutoff, allow_untyped):
                     "restriction_evidence": ev_source,
                     "is_predicted_restriction": bool(is_predicted),
                     "mhc_restriction_evidence_code": ev_code,
+                    "intervention_type": str(row.get("intervention_type", "") or ""),
+                    "is_control_arm": row.get("is_control_arm", pd.NA),
+                    "antigen_expression_mode": str(row.get("antigen_expression_mode", "") or ""),
+                    "arm_condition_linkage": str(row.get("arm_condition_linkage", "") or ""),
                     **{k: row.get(k, "") for k in ("provenance_id", "assay_iri", "pmid", "source")},
                 }
             )
@@ -588,6 +597,10 @@ def sample_affinity_support(hits, scores, alleles, cutoff, allow_untyped):
             "restriction_evidence",
             "is_predicted_restriction",
             "mhc_restriction_evidence_code",
+            "intervention_type",
+            "is_control_arm",
+            "antigen_expression_mode",
+            "arm_condition_linkage",
             "provenance_id",
             "assay_iri",
             "pmid",
@@ -595,6 +608,17 @@ def sample_affinity_support(hits, scores, alleles, cutoff, allow_untyped):
         ],
     )
     return result
+
+
+def _concat_audit_rejections(first: pd.DataFrame, second: pd.DataFrame) -> pd.DataFrame:
+    if first.empty and second.empty:
+        cols = list(dict.fromkeys([*first.columns, *second.columns, "rejection_reason"]))
+        return pd.DataFrame(columns=cols)
+    if first.empty:
+        return second.reset_index(drop=True)
+    if second.empty:
+        return first.reset_index(drop=True)
+    return pd.concat([first, second], ignore_index=True)
 
 
 def panel_ms_support(
@@ -606,8 +630,12 @@ def panel_ms_support(
     mode="presentation",
     affinity_nm=1000,
     allow_untyped=False,
+    condition_scope="endogenous_only",
 ):
     """All qualifying MS-supported pMHCs using the existing panel tier policy."""
+    from .ms_conditions import filter_ms_conditions, validate_condition_scope
+
+    norm_condition_scope = validate_condition_scope(condition_scope)
     if mode not in {"presentation", "sample_affinity"}:
         raise ValueError("Invalid MS support mode")
     if not math.isfinite(affinity_nm) or affinity_nm <= 0:
@@ -636,10 +664,19 @@ def panel_ms_support(
     for column, value in (("mhc_class", "I"), ("species", "Homo sapiens")):
         if column in hits and not hits[column].eq(value).all():
             raise ValueError("MS inputs must contain only human class-I observations")
-    hits, rejected = filter_ms_modality(hits)
+    hits, modality_rejected = filter_ms_modality(hits)
+    hits, condition_rejected = filter_ms_conditions(
+        hits,
+        condition_scope=norm_condition_scope,
+        exclude_unprofiled=True,
+        return_rejected=True,
+    )
+    rejected = _concat_audit_rejections(modality_rejected, condition_rejected)
     attrs = {
         "queried_ms_observations": hits,
         "rejected_ms_observations": rejected,
+        "condition_rejected_ms_observations": condition_rejected,
+        "ms_condition_scope": norm_condition_scope,
         "ms_input_sha256": sha256(hits.to_csv(index=False).encode()).hexdigest(),
     }
     if hits.empty:

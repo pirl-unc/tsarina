@@ -30,6 +30,10 @@ TISSUE_COLUMNS = [
     "mhc_restriction",
     "is_monoallelic",
     "restriction_evidence",
+    "antigen_expression_mode",
+    "intervention_type",
+    "is_control_arm",
+    "arm_condition_linkage",
     "panel_assignments",
     "specific",
     "retained",
@@ -142,6 +146,12 @@ def tissue_map(proteins, observations, intervals, layers, assignments=None):
     that gene. Shared sequences remain visible. No normal-tissue exclusion is
     performed here; overlaps are an audit result, not a claim of target safety.
     """
+    from .ms_conditions import CONDITION_PROVENANCE_COLUMNS, enrich_ms_conditions
+
+    if not observations.empty and not (
+        set(CONDITION_PROVENANCE_COLUMNS) <= set(observations.columns)
+    ):
+        observations = enrich_ms_conditions(observations)
     assignments = assignments if assignments is not None else pd.DataFrame()
     assignment_keys = {}
     if not assignments.empty:
