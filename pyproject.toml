@@ -38,19 +38,21 @@ dependencies = [
     # deamidation & PTM dispositions, recovered sample genotypes with
     # mhc_allele_set_completeness & mhc_typing_resolution, non-human bulk
     # proteomics catalogs, HLA Ligand Atlas IEDB-gap supplement, isobaric-I/L-
-    # aware find_mutant_ligands, and structured MS arm perturbation/control/
-    # profiling contrast schema (hitlist#1294, 2.150.0+).
-    "hitlist>=2.150.0,<3.0.0",
+    # aware find_mutant_ligands, structured MS arm perturbation/control/
+    # profiling schema (#1294), and native observation-level arm_id linkage +
+    # attribution propagation (#1570, #1604, #1605, 2.155.0+).
+    "hitlist>=2.155.0,<3.0.0",
     "mhcgnomes>=3.20.0",
     # Unified cross-species oncoref.antigens catalog across human, mouse, and
-    # canine CTAs (origin codes, pediatric & sensory/CNS micro-niche cautions),
+    # canine CTAs (origin codes, pediatric & sensory/CNS micro-niche cautions,
+    # pyensembl species-name aliases #917, fast cold antigens.resolve() #918),
     # host_context.for_host / allow_incomplete_scope / compartments /
     # SEX_RESTRICTION_CODES, cached HPA cancer RNA/IHC prevalence with symbols,
     # cross-species representative transcripts, tumor_activation_mode /
     # tumor_support, clinical organ/epitope clearance, AA21 1-mm near-self
     # PeptideIndex, GLOBOCAN 2024 world burden, curated cancer fusions,
-    # Ensembl 115/98 host references, and datacache 2.x compatibility (1.67.17+).
-    "oncoref>=1.67.17,<2.0.0",
+    # Ensembl 115/98 host references, and datacache 2.x compatibility (1.67.21+).
+    "oncoref>=1.67.21,<2.0.0",
     "pandas>=3,<4",
     "numpy>=2,<3",
     "tqdm",

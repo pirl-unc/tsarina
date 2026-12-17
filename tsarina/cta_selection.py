@@ -108,23 +108,12 @@ def _row_evidence_flags(row) -> tuple[str, ...]:
     return tuple(flags)
 
 
-def _for_oncoref_species(species: str):
-    """Resolve species via OncoRef, accepting underscore Latin names (pirl-unc/oncoref#917)."""
-    token = str(species).strip()
-    try:
-        return _oncoref_for_species(token)
-    except ValueError:
-        if "_" in token:
-            return _oncoref_for_species(token.replace("_", " "))
-        raise
-
-
 def _resolve_antigens_species_name(species: str) -> str:
-    """Resolve species name for ``oncoref.antigens`` (handles ``canis_familiaris``)."""
+    """Resolve canonical species name for ``oncoref.antigens``."""
     key = str(species).strip().lower()
     if key in _HUMAN_SPECIES_ALIASES:
         return "human"
-    return str(_for_oncoref_species(key).species.name)
+    return str(_oncoref_for_species(key).species.name)
 
 
 def _attach_packaged_cautions(raw: pd.DataFrame, species_name: str) -> pd.DataFrame:
@@ -228,7 +217,7 @@ def _human_target_selection() -> pd.DataFrame:
 @lru_cache(maxsize=8)
 def _nonhuman_target_selection(species_name: str) -> pd.DataFrame:
     """Normalized view of OncoRef's cross-species ``oncoref.antigens`` catalog."""
-    sp = _for_oncoref_species(species_name)
+    sp = _oncoref_for_species(species_name)
     raw = _oncoref_antigens.table("all", species=sp.species.name, include_annotations=False).copy()
     _attach_packaged_cautions(raw, sp.species.name)
     coverage = sp.antigens.target_selection_coverage()
@@ -265,7 +254,7 @@ def _nonhuman_target_selection(species_name: str) -> pd.DataFrame:
 
 def CTA_selection_coverage(*, species: str = "human") -> dict:
     """Return OncoRef's target-selection readiness, anatomy, and category counts."""
-    return dict(_for_oncoref_species(species).antigens.target_selection_coverage())
+    return dict(_oncoref_for_species(species).antigens.target_selection_coverage())
 
 
 def CTA_origin_summary(*, species: str = "human") -> pd.DataFrame:
@@ -386,10 +375,10 @@ def build_host_context(
 @lru_cache(maxsize=8)
 def _sex_restricted_table(species_name: str) -> pd.DataFrame:
     if species_name == "human":
-        raw = _for_oncoref_species("human").antigens.sex_restricted_antigens().copy()
+        raw = _oncoref_for_species("human").antigens.sex_restricted_antigens().copy()
         sel_full = _human_target_selection()
     else:
-        sp = _for_oncoref_species(species_name)
+        sp = _oncoref_for_species(species_name)
         cov = sp.antigens.target_selection_coverage()
         status = cov.get("selection_status")
         if status != "evaluated":
@@ -785,7 +774,7 @@ def selection_representative_transcripts(species: str = "human") -> dict[str, tu
     """
     key = str(species).strip().lower()
     if key not in _HUMAN_SPECIES_ALIASES:
-        key = _for_oncoref_species(key).species.name
+        key = _oncoref_for_species(key).species.name
     return _selection_representative_transcripts_for_species(key)
 
 

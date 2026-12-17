@@ -55,7 +55,7 @@ separately from the actual sequence-reference release and digest; all coding
 genes outside the selected member set remain in the specificity background.
 See [CTA selection and background](curation.md).
 
-Tsarina requires Python >=3.11, OncoRef >=1.67.17 and Hitlist >=2.150.0.
+Tsarina requires Python >=3.11, OncoRef >=1.67.21 and Hitlist >=2.155.0.
 OncoRef's genome-scope expression calculation can need complete per-sample
 matrices; `--auto-fetch` permits their download. Missing references fail
 explicitly.
