@@ -2822,39 +2822,40 @@ def test_panel_deduplicates_ms_alleles_and_formats_ms_safety(monkeypatch):
 def test_allele_set_completeness_gating_in_spanning_and_vaccine_inputs():
     """hitlist>=2.71 completeness gating: cohort pools never enter sample-genotype support,
     and partial_subset is excluded from best-of-haplotype deconvolution in spanning_pmhc_set."""
-    from tsarina.spanning import _build_evidence_stats, _has_usable_sample_allele_set
+    from tsarina.mhc import has_usable_sample_allele_set
+    from tsarina.spanning import build_ms_evidence_stats
     from tsarina.vaccine_inputs import sample_affinity_support
 
     # Helper truth table
-    assert _has_usable_sample_allele_set(
+    assert has_usable_sample_allele_set(
         {"mhc_allele_provenance": "sample_allele_match", "mhc_allele_set_completeness": "complete"}
     )
-    assert _has_usable_sample_allele_set(
+    assert has_usable_sample_allele_set(
         {
             "mhc_allele_provenance": "sample_allele_match",
             "mhc_allele_set_completeness": "partial_unresolved_tokens",
         }
     )
-    assert not _has_usable_sample_allele_set(
+    assert not has_usable_sample_allele_set(
         {
             "mhc_allele_provenance": "sample_allele_match",
             "mhc_allele_set_completeness": "pooled_or_over_diploid",
         }
     )
-    assert not _has_usable_sample_allele_set(
+    assert not has_usable_sample_allele_set(
         {
             "mhc_allele_provenance": "sample_allele_match",
             "mhc_bag_completeness": "study_pool_over_diploid",
         }
     )
-    assert not _has_usable_sample_allele_set(
+    assert not has_usable_sample_allele_set(
         {
             "mhc_allele_provenance": "curated_sample_typing",
             "mhc_allele_set_completeness": "partial_subset",
         },
         allow_partial_subset=False,
     )
-    assert _has_usable_sample_allele_set(
+    assert has_usable_sample_allele_set(
         {
             "mhc_allele_provenance": "curated_sample_typing",
             "mhc_allele_set_completeness": "partial_subset",
@@ -2919,7 +2920,7 @@ def test_allele_set_completeness_gating_in_spanning_and_vaccine_inputs():
         (row.peptide, row.allele): float(row.presentation_percentile)
         for row in scores.itertuples(index=False)
     }
-    ev = _build_evidence_stats(hits, ["HLA-A*02:01"], score_lookup)
+    ev = build_ms_evidence_stats(hits, ["HLA-A*02:01"], score_lookup)
     tiers_by_pep = {pep: tier for (pep, _allele, tier) in ev}
     assert tiers_by_pep["COMPPEP01"] == "sample_allele_ms"
     assert tiers_by_pep["POOLPEP01"] == "unrestricted_ms"
@@ -2936,15 +2937,12 @@ def test_allele_set_completeness_gating_in_spanning_and_vaccine_inputs():
 def test_predicted_restriction_re_deconvolution_in_spanning_and_vaccine_inputs():
     """Upstream predictor-assigned MHC restrictions (hitlist#1064) are surfaced and
     re-deconvolved with Tsarina's own predictor rather than trusted blindly."""
-    from tsarina.spanning import (
-        _build_evidence_stats,
-        _is_predicted_restriction_row,
-        _row_restriction_evidence,
-    )
+    from tsarina.mhc import is_predicted_restriction_row, restriction_evidence_source
+    from tsarina.spanning import build_ms_evidence_stats, build_panel_candidates
     from tsarina.vaccine_inputs import sample_affinity_support
 
     # Curated monoallelic always overrides IEDB "Statistically inferred..." code.
-    assert not _is_predicted_restriction_row(
+    assert not is_predicted_restriction_row(
         {
             "is_monoallelic": True,
             "is_predicted_restriction": True,
@@ -2952,7 +2950,7 @@ def test_predicted_restriction_re_deconvolution_in_spanning_and_vaccine_inputs()
         }
     )
     assert (
-        _row_restriction_evidence(
+        restriction_evidence_source(
             {
                 "is_monoallelic": False,
                 "restriction_evidence": "unknown",
@@ -2961,7 +2959,7 @@ def test_predicted_restriction_re_deconvolution_in_spanning_and_vaccine_inputs()
         )
         == "predicted"
     )
-    assert _is_predicted_restriction_row(
+    assert is_predicted_restriction_row(
         {
             "is_monoallelic": False,
             "restriction_evidence": "unknown",
@@ -3066,16 +3064,14 @@ def test_predicted_restriction_re_deconvolution_in_spanning_and_vaccine_inputs()
         (row.peptide, row.allele): float(row.presentation_percentile)
         for row in scores.itertuples(index=False)
     }
-    ev = _build_evidence_stats(hits, ["HLA-A*02:01", "HLA-B*07:02"], score_lookup)
+    ev = build_ms_evidence_stats(hits, ["HLA-A*02:01", "HLA-B*07:02"], score_lookup)
 
     assert ("PREDONLY1", None, "unrestricted_ms") in ev
     assert ("PREDONLY1", "HLA-A*02:01", "sample_allele_ms") not in ev
     assert ev[("PREDONLY1", None, "unrestricted_ms")]["ms_restriction_evidence"] == "predicted"
     assert ev[("PREDONLY1", None, "unrestricted_ms")]["ms_predicted_restriction_hit_count"] == 1
 
-    # Verify _candidate_rows admits HLA-B*07:02 (0.1% <= 0.5%) and rejects HLA-A*02:01 (4.0%).
-    from tsarina.spanning import _candidate_rows
-
+    # Verify build_panel_candidates admits HLA-B*07:02 (0.1% <= 0.5%) and rejects HLA-A*02:01 (4.0%).
     pep_df = pd.DataFrame(
         [
             {"peptide": "PREDONLY1", "gene_name": "PRAME", "length": 9},
@@ -3083,7 +3079,7 @@ def test_predicted_restriction_re_deconvolution_in_spanning_and_vaccine_inputs()
             {"peptide": "MONOKEEP1", "gene_name": "PRAME", "length": 9},
         ]
     )
-    cands = _candidate_rows(
+    cands = build_panel_candidates(
         scores=scores,
         pep_df=pep_df,
         allele_list=["HLA-A*02:01", "HLA-B*07:02"],

@@ -357,8 +357,8 @@ def _catalog_ctas(args: argparse.Namespace) -> None:
         CTA_selection,
         CTA_selection_coverage,
         CTA_sex_restricted_antigens,
-        _normalize_sex_codes,
         build_host_context,
+        normalize_sex_codes,
     )
 
     species = args.species
@@ -369,7 +369,7 @@ def _catalog_ctas(args: argparse.Namespace) -> None:
     sex_codes: tuple[str, ...] | None = None
     if sex_code_raw:
         try:
-            sex_codes = _normalize_sex_codes(sex_code_raw)
+            sex_codes = normalize_sex_codes(sex_code_raw)
         except ValueError as exc:
             print(f"Error: {exc}", file=sys.stderr)
             sys.exit(1)

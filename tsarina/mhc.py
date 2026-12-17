@@ -22,6 +22,8 @@ string could be read either way.
 
 from __future__ import annotations
 
+import math
+from collections.abc import Iterable
 from functools import lru_cache
 
 #: Legacy curated labels retained for existing hitlist indexes even when
@@ -200,3 +202,200 @@ def mhc_restriction_matches_any(value: object, wanted: set[str]) -> bool:
     if not wanted:
         return True
     return any(restriction in wanted for restriction in split_mhc_restrictions(value))
+
+
+#: ``mhc_allele_provenance`` values whose ``mhc_allele_set`` carries a
+#: sample-narrowed candidate set (donor's typed alleles, possibly
+#: per-peptide attributed via paper supplements).  Both shapes feed the
+#: same downstream ``sample_allele_ms`` evidence path.
+#:
+#: ``hitlist.curation.MHC_ALLELE_PROVENANCE_VALUES`` is the authoritative
+#: vocabulary; values absent here are deliberately not sample-narrowed
+#: (``exact`` needs no candidate bag, and ``pmid_*_pool`` / ``unmatched`` do
+#: not identify a donor). ``tests/test_hitlist_vocabularies.py`` checks that
+#: this partition never drifts from hitlist.
+SAMPLE_NARROWED_PROVENANCES: frozenset[str] = frozenset(
+    {
+        "sample_allele_match",
+        "peptide_attribution",
+        "peptide_locus_match",
+        "sample_locus_match",
+        "peptide_serotype_match",
+        "sample_serotype_match",
+        "haplotype_roster",
+        "curated_sample_typing",
+        "reference_cell_line_genotype",
+        "reference_strain_genotype",
+    }
+)
+
+#: ``mhc_allele_set_completeness`` values (hitlist>=2.71) that denote
+#: multi-donor cohort pools or untyped records rather than an individual
+#: sample's genotype (including pre-2.71 alias ``study_pool_over_diploid``).
+NON_SAMPLE_GENOTYPE_COMPLETENESS: frozenset[str] = frozenset(
+    {
+        "pooled_or_over_diploid",
+        "study_pool_over_diploid",
+        "untyped",
+    }
+)
+
+#: Completeness values unsuitable for best-of-haplotype deconvolution: cohort
+#: pools do not identify a donor, and ``partial_subset`` samples omit
+#: co-expressed donor alleles that could actually have presented the peptide.
+INCOMPLETE_DECONVOLUTION_COMPLETENESS: frozenset[str] = (
+    NON_SAMPLE_GENOTYPE_COMPLETENESS | frozenset({"partial_subset"})
+)
+
+
+def _is_missing(value: object) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, float):
+        return math.isnan(value)
+    try:
+        return bool(value != value)
+    except TypeError:
+        return True
+
+
+def _row_get(row: object, col: str, default: object = "") -> object:
+    get_fn = getattr(row, "get", None)
+    if callable(get_fn):
+        return get_fn(col, default)
+    return default
+
+
+def _row_get_or_attr(row: object, col: str, default: object = "") -> object:
+    get_fn = getattr(row, "get", None)
+    if callable(get_fn):
+        return get_fn(col, default)
+    return getattr(row, col, default)
+
+
+def is_truthy(value: object) -> bool:
+    """Parse boolean or string-encoded truthy observation flags."""
+    if isinstance(value, bool):
+        return value
+    if _is_missing(value):
+        return False
+    return str(value).strip().lower() in {"true", "1", "yes"}
+
+
+def exact_hla_alleles(value: object) -> set[str]:
+    """Return normalized 4-digit/molecular ``HLA-*`` allele tokens from a cell."""
+    return {
+        allele
+        for allele in split_mhc_restrictions(value)
+        if allele.startswith("HLA-") and "*" in allele
+    }
+
+
+def resolve_alleles(
+    alleles: Iterable[str] | None,
+    panel: str | None,
+) -> list[str]:
+    """Resolve an explicit allele iterable or a named population HLA panel."""
+    if alleles is not None:
+        out = [a for a in alleles if a]
+        if not out:
+            raise ValueError("alleles is empty")
+        return out
+    if panel is None:
+        raise ValueError("Specify either alleles or panel")
+    from .alleles import get_panel
+
+    return list(get_panel(panel))
+
+
+def _row_allele_set_completeness(row: object) -> str:
+    for col in ("mhc_allele_set_completeness", "mhc_bag_completeness"):
+        raw = _row_get_or_attr(row, col, "")
+        if not isinstance(raw, str) and _is_missing(raw):
+            continue
+        text = str(raw).strip().lower()
+        if text and text != "nan":
+            return text
+    return ""
+
+
+def has_usable_sample_allele_set(row: object, *, allow_partial_subset: bool = False) -> bool:
+    """Whether *row*'s ``mhc_allele_set`` represents a usable single-sample genotype.
+
+    Checks both ``mhc_allele_provenance`` (must be sample-narrowed rather than a
+    study pool) and ``mhc_allele_set_completeness``:
+    ``pooled_or_over_diploid`` cohort pools are always excluded; ``partial_subset``
+    is excluded for best-of-haplotype deconvolution unless *allow_partial_subset*
+    is True (used by affinity-threshold support without a best-of-haplotype gate).
+    Missing/blank completeness values stay allowed for legacy or synthetic rows.
+    """
+    provenance = str(_row_get(row, "mhc_allele_provenance", "")).strip()
+    if provenance not in SAMPLE_NARROWED_PROVENANCES:
+        return False
+    completeness = _row_allele_set_completeness(row)
+    if not completeness:
+        return True
+    blocked = (
+        NON_SAMPLE_GENOTYPE_COMPLETENESS
+        if allow_partial_subset
+        else INCOMPLETE_DECONVOLUTION_COMPLETENESS
+    )
+    return completeness not in blocked
+
+
+def restriction_evidence_code(row: object) -> str:
+    """Return stripped ``mhc_restriction_evidence_code`` when present."""
+    for col in ("mhc_restriction_evidence_code", "restriction_evidence_code"):
+        raw = _row_get_or_attr(row, col, "")
+        if not isinstance(raw, str) and _is_missing(raw):
+            continue
+        text = str(raw).strip()
+        if text and text.lower() != "nan":
+            return text
+    return ""
+
+
+def restriction_evidence_source(row: object) -> str:
+    """Return normalized ``restriction_evidence`` (``monoallelic``/``experimental``/``predicted``/``unknown``).
+
+    Honors curated ``is_monoallelic=True`` first, then Hitlist's
+    ``restriction_evidence`` column, and falls back to ``is_predicted_restriction``
+    and IEDB's ``mhc_restriction_evidence_code`` so upstream statistically-inferred
+    restrictions are consistently recognized.
+    """
+    if is_truthy(_row_get(row, "is_monoallelic", False)):
+        return "monoallelic"
+
+    raw = _row_get(row, "restriction_evidence", "")
+    ev = ""
+    if isinstance(raw, str) or not _is_missing(raw):
+        text = str(raw).strip().lower()
+        if text and text != "nan":
+            ev = text
+    if ev in {"monoallelic", "experimental", "predicted"}:
+        return ev
+
+    if is_truthy(_row_get(row, "is_predicted_restriction", False)):
+        return "predicted"
+
+    code = restriction_evidence_code(row).lower()
+    if code:
+        if code.startswith("statistically inferred") or "prediction" in code:
+            return "predicted"
+        if code == "single allele present":
+            return "monoallelic"
+
+    return ev
+
+
+def is_predicted_restriction_row(row: object) -> bool:
+    """Whether *row*'s named ``mhc_restriction`` came from upstream computational prediction.
+
+    Curated monoallelic observations (``is_monoallelic=True``) always take
+    precedence and return ``False``.
+    """
+    if is_truthy(_row_get(row, "is_monoallelic", False)):
+        return False
+    if is_truthy(_row_get(row, "is_predicted_restriction", False)):
+        return True
+    return restriction_evidence_source(row) == "predicted"

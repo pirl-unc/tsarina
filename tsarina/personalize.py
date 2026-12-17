@@ -647,10 +647,10 @@ def personalized_targets(
     norm_patient_sex: str | None = None
     norm_sex_eligibility = "all_adult"
     if patient_sex is not None:
-        from .cta_selection import _normalize_patient_sex, _normalize_sex_eligibility
+        from .cta_selection import normalize_patient_sex, normalize_sex_eligibility
 
-        norm_patient_sex = _normalize_patient_sex(patient_sex)
-        norm_sex_eligibility = _normalize_sex_eligibility(sex_eligibility)
+        norm_patient_sex = normalize_patient_sex(patient_sex)
+        norm_sex_eligibility = normalize_sex_eligibility(sex_eligibility)
 
     if ensembl_release is not None:
         ctx = resolve_species_context(
@@ -771,8 +771,7 @@ def personalized_targets(
     # ── CTA peptides ────────────────────────────────────────────────────
     if cta_expression and nonhuman_cta_evaluated:
         from .cta_selection import CTA_selection, CTA_sex_restricted_antigens
-        from .peptides import _reference_overlapping_peptides, gene_peptides
-        from .viral import _proteome_kmers_from_sequences
+        from .peptides import gene_peptides, proteome_kmers, reference_overlapping_peptides
 
         species_ctas = CTA_selection(category="CTA", species=ctx.host_species)
         all_species_cta_ids: set[str] = {
@@ -880,10 +879,10 @@ def personalized_targets(
             )
             if not sp_peps.empty:
                 if host_proteins is not None:
-                    host_kmers = _proteome_kmers_from_sequences(host_proteins, tuple(lengths))
+                    host_kmers = proteome_kmers(host_proteins, tuple(lengths))
                     overlapping = set(sp_peps["peptide"]) & host_kmers
                 else:
-                    overlapping = _reference_overlapping_peptides(
+                    overlapping = reference_overlapping_peptides(
                         set(sp_peps["peptide"]),
                         ensembl_release=resolved_ensembl_release,
                         lengths=lengths,
@@ -1088,7 +1087,7 @@ def personalized_targets(
         if expressed_sex_repro:
             from .cta_selection import selection_gene_table
             from .partition import CTA_partition_gene_ids
-            from .peptides import _reference_overlapping_peptides, gene_peptides
+            from .peptides import gene_peptides, reference_overlapping_peptides
 
             _report(
                 f"Generating exclusivity-screened sex-restricted reproductive antigen peptides "
@@ -1109,7 +1108,7 @@ def personalized_targets(
                     # admitted sex-restricted reproductive genes themselves).
                     partition = CTA_partition_gene_ids(ensembl_release=resolved_ensembl_release)
                     bg_gene_ids = sorted(partition.non_cta - admitted_ids)
-                    overlapping = _reference_overlapping_peptides(
+                    overlapping = reference_overlapping_peptides(
                         set(sex_peps["peptide"]),
                         ensembl_release=resolved_ensembl_release,
                         lengths=lengths,

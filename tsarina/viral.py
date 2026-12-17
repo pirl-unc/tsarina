@@ -53,7 +53,12 @@ from typing import TypedDict
 
 import pandas as pd
 
-from .peptides import AA20, _cta_gene_ids, _non_cta_gene_ids
+from .peptides import (
+    AA20,
+    cta_gene_ids_for_release,
+    non_cta_gene_ids_for_release,
+    proteome_kmers,
+)
 
 # ── Virus definitions ───────────────────────────────────────────────────────
 
@@ -244,23 +249,6 @@ def viral_peptides(
     return pd.DataFrame(rows)
 
 
-def _proteome_kmers_from_sequences(
-    sequences: dict[str, str] | list[str] | tuple[str, ...],
-    lengths: tuple[int, ...],
-) -> frozenset[str]:
-    values = sequences.values() if isinstance(sequences, dict) else sequences
-    kmers: set[str] = set()
-    for seq in values:
-        if not seq:
-            continue
-        seq_str = str(seq)
-        n = len(seq_str)
-        for k in lengths:
-            for i in range(n - k + 1):
-                kmers.add(seq_str[i : i + k])
-    return frozenset(kmers)
-
-
 def host_exclusive_viral_peptides(
     virus: str | None = None,
     fasta_path: str | Path | None = None,
@@ -291,7 +279,7 @@ def host_exclusive_viral_peptides(
         return vdf
 
     if host_proteins is not None:
-        host_kmers = _proteome_kmers_from_sequences(host_proteins, tuple(lengths))
+        host_kmers = proteome_kmers(host_proteins, tuple(lengths))
     else:
         from hitlist.proteome import proteome_kmer_set
 
@@ -387,10 +375,14 @@ def cancer_specific_viral_peptides(
 
     lengths_t = tuple(lengths)
     noncta_kmers = proteome_kmer_set(
-        release=ensembl_release, lengths=lengths_t, gene_ids=_non_cta_gene_ids(ensembl_release)
+        release=ensembl_release,
+        lengths=lengths_t,
+        gene_ids=non_cta_gene_ids_for_release(ensembl_release),
     )
     cta_kmers = proteome_kmer_set(
-        release=ensembl_release, lengths=lengths_t, gene_ids=_cta_gene_ids(ensembl_release)
+        release=ensembl_release,
+        lengths=lengths_t,
+        gene_ids=cta_gene_ids_for_release(ensembl_release),
     )
 
     # Keep peptides NOT in non-CTA proteins; annotate which also occur in CTA proteins.

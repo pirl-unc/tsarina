@@ -108,7 +108,7 @@ def _row_evidence_flags(row) -> tuple[str, ...]:
     return tuple(flags)
 
 
-def _resolve_antigens_species_name(species: str) -> str:
+def resolve_antigen_species(species: str) -> str:
     """Resolve canonical species name for ``oncoref.antigens``."""
     key = str(species).strip().lower()
     if key in _HUMAN_SPECIES_ALIASES:
@@ -259,34 +259,32 @@ def CTA_selection_coverage(*, species: str = "human") -> dict:
 
 def CTA_origin_summary(*, species: str = "human") -> pd.DataFrame:
     """Return OncoRef's biological-origin summary across CTA/RA groups for ``species``."""
-    return _oncoref_antigens.origin_summary(species=_resolve_antigens_species_name(species)).copy()
+    return _oncoref_antigens.origin_summary(species=resolve_antigen_species(species)).copy()
 
 
 def CTA_pediatric_cautions(*, species: str = "human") -> pd.DataFrame:
     """Return OncoRef's curated pediatric-window safety cautions for ``species``."""
-    return _oncoref_antigens.pediatric_cautions(
-        species=_resolve_antigens_species_name(species)
-    ).copy()
+    return _oncoref_antigens.pediatric_cautions(species=resolve_antigen_species(species)).copy()
 
 
 def CTA_sensory_niche_cautions(*, species: str = "human") -> pd.DataFrame:
     """Return OncoRef's curated sensory & CNS micro-niche safety cautions for ``species``."""
-    return _oncoref_antigens.sensory_niche_cautions(
-        species=_resolve_antigens_species_name(species)
-    ).copy()
+    return _oncoref_antigens.sensory_niche_cautions(species=resolve_antigen_species(species)).copy()
 
 
 _SEX_ELIGIBILITY_MODES = ("all_adult", "sex_organ_only")
 
 
-def _normalize_patient_sex(sex: str) -> str:
+def normalize_patient_sex(sex: str) -> str:
+    """Validate and normalize biological patient sex (``'female'`` or ``'male'``)."""
     token = str(sex).strip().lower()
     if token not in ("female", "male"):
         raise ValueError(f"Unsupported patient sex {sex!r}; expected 'female' or 'male'.")
     return token
 
 
-def _normalize_sex_eligibility(eligibility: str) -> str:
+def normalize_sex_eligibility(eligibility: str) -> str:
+    """Validate and normalize sex-restricted eligibility policy."""
     token = str(eligibility).strip().lower()
     if token not in _SEX_ELIGIBILITY_MODES:
         raise ValueError(
@@ -295,7 +293,7 @@ def _normalize_sex_eligibility(eligibility: str) -> str:
     return token
 
 
-def _normalize_sex_codes(sex_code: str | Iterable[str]) -> tuple[str, ...]:
+def normalize_sex_codes(sex_code: str | Iterable[str]) -> tuple[str, ...]:
     """Normalize one or more 4-way OncoRef sex-restriction codes (case-insensitive)."""
     raw_items: list[str] = []
     if isinstance(sex_code, str):
@@ -322,9 +320,7 @@ def _normalize_sex_codes(sex_code: str | Iterable[str]) -> tuple[str, ...]:
 
 def host_compartments(species: str = "human") -> tuple[str, ...]:
     """Return canonical OncoRef HostContext reproductive compartments for ``species``."""
-    return tuple(
-        _oncoref_host_context.compartments(species=_resolve_antigens_species_name(species))
-    )
+    return tuple(_oncoref_host_context.compartments(species=resolve_antigen_species(species)))
 
 
 def build_host_context(
@@ -346,7 +342,7 @@ def build_host_context(
     """
     profile = "all"
     if patient_sex is not None:
-        norm_sex = _normalize_patient_sex(patient_sex)
+        norm_sex = normalize_patient_sex(patient_sex)
         profile = "female-patient" if norm_sex == "female" else "male-patient"
 
     def _flat(values: Iterable[str]) -> tuple[str, ...]:
@@ -368,7 +364,7 @@ def build_host_context(
         protect_tissues=_flat(protect_tissues),
         absent_tissues=_flat(absent_tissues),
         allow_incomplete_scope=bool(allow_incomplete_scope),
-        species=_resolve_antigens_species_name(species),
+        species=resolve_antigen_species(species),
     )
 
 
@@ -437,16 +433,16 @@ def CTA_sex_restricted_antigens(
     species
         Species name resolved via OncoRef (default ``"human"``; also ``"mouse"``, ``"dog"``).
     """
-    elig = _normalize_sex_eligibility(eligibility)
-    df = _sex_restricted_table(_resolve_antigens_species_name(species))
+    elig = normalize_sex_eligibility(eligibility)
+    df = _sex_restricted_table(resolve_antigen_species(species))
     if not include_reproductive_only:
         df = df.loc[df["is_cta"].astype(bool)]
     if sex is not None:
-        norm_sex = _normalize_patient_sex(sex)
+        norm_sex = normalize_patient_sex(sex)
         col = f"{norm_sex}_{elig}_eligible"
         df = df.loc[df[col].astype(bool)]
     if sex_code is not None:
-        codes = set(_normalize_sex_codes(sex_code))
+        codes = set(normalize_sex_codes(sex_code))
         if "sex_restriction_code" in df.columns:
             df = df.loc[df["sex_restriction_code"].isin(codes)]
         else:
@@ -573,7 +569,7 @@ def CTA_selection(
         When ``True`` and ``host_context`` is supplied, keep only rows with
         ``pass_host == True``.
     """
-    resolved_species = _resolve_antigens_species_name(species)
+    resolved_species = resolve_antigen_species(species)
     if resolved_species == "human":
         frame = _human_target_selection()
     else:
@@ -585,7 +581,7 @@ def CTA_selection(
         else:
             frame = frame.loc[frame["category"].isin(set(category))]
     if sex_code is not None:
-        codes = set(_normalize_sex_codes(sex_code))
+        codes = set(normalize_sex_codes(sex_code))
         if "sex_restriction_code" in frame.columns:
             frame = frame.loc[frame["sex_restriction_code"].isin(codes)]
         else:
@@ -886,7 +882,7 @@ def resolve_antigen_symbol(name: object, *, species: str = "human") -> str | Non
     token = str(name).strip()
     if not token:
         return None
-    sp_name = _resolve_antigens_species_name(species)
+    sp_name = resolve_antigen_species(species)
     groups = _oncoref_antigens.resolve(token, species=sp_name)
     if len(groups) != 1:
         return None

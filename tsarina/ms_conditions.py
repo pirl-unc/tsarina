@@ -777,6 +777,99 @@ def filter_ms_conditions(
     return kept, rejected
 
 
+def annotate_condition_flags(
+    observations: pd.DataFrame,
+    *,
+    matched_mask: pd.Series | None = None,
+    perturbed_pmids: frozenset[str] = frozenset(),
+) -> pd.DataFrame:
+    """Derive Tsarina's condition summary flags from canonical arm-condition columns.
+
+    Computes ``arm_profiled``, ``is_multi_factor``, ``study_has_perturbed_arms``,
+    ``is_engineered_antigen``, ``is_perturbed_arm``,
+    ``is_unperturbed_control_arm``, and ``is_unprofiled_arm`` from Hitlist's
+    native ``OBSERVATION_ARM_LINKAGE_COLUMNS`` and ``antigen_expression_mode``.
+    """
+    out = observations.copy()
+    if out.empty:
+        out["arm_profiled"] = pd.Series(dtype=str)
+        out["is_multi_factor"] = pd.Series(dtype="boolean")
+        for col in (
+            "study_has_perturbed_arms",
+            "is_engineered_antigen",
+            "is_perturbed_arm",
+            "is_unperturbed_control_arm",
+            "is_unprofiled_arm",
+        ):
+            out[col] = pd.Series(dtype=bool)
+        out.attrs.update(observations.attrs)
+        return out
+
+    if matched_mask is not None:
+        matched = matched_mask.reindex(out.index).fillna(False).astype(bool)
+    elif "ms_evidence_status" in out.columns:
+        matched = out["ms_evidence_status"].astype("string").eq("matched")
+    else:
+        matched = pd.Series(True, index=out.index, dtype=bool)
+
+    profiled = (
+        out["profiled"].astype("string").fillna("").str.strip().str.lower()
+        if "profiled" in out.columns
+        else out["arm_profiled"].astype("string").fillna("").str.strip().str.lower()
+        if "arm_profiled" in out.columns
+        else pd.Series("", index=out.index, dtype="string")
+    )
+    itype = (
+        out["intervention_type"].astype("string").fillna("").str.strip().str.lower()
+        if "intervention_type" in out.columns
+        else pd.Series("", index=out.index, dtype="string")
+    )
+    itypes = (
+        out["intervention_types"].astype("string").fillna("").str.strip().str.lower()
+        if "intervention_types" in out.columns
+        else pd.Series("", index=out.index, dtype="string")
+    )
+    ctrl = (
+        out["is_control_arm"].fillna(False).astype(bool)
+        if "is_control_arm" in out.columns
+        else pd.Series(False, index=out.index, dtype=bool)
+    )
+    modes = (
+        out["antigen_expression_mode"].astype("string").fillna("").str.strip().str.lower()
+        if "antigen_expression_mode" in out.columns
+        else pd.Series("", index=out.index, dtype="string")
+    )
+    pmids = (
+        out["pmid"].astype("string").fillna("").str.strip()
+        if "pmid" in out.columns
+        else pd.Series("", index=out.index, dtype="string")
+    )
+
+    is_eng = matched & modes.isin(ENGINEERED_ANTIGEN_EXPRESSION_MODES)
+    is_unprof = matched & profiled.eq("false")
+    is_pert = matched & itype.isin(PERTURBED_INTERVENTION_TYPES)
+    is_unpert_ctrl = matched & itype.eq("unperturbed_control") & ctrl & ~is_unprof & ~is_eng
+    study_pert = matched & (is_pert | pmids.isin(perturbed_pmids))
+
+    has_intervention = (matched & (itype.ne("") | itypes.ne(""))).to_numpy(dtype=bool)
+    is_multi = (itypes.str.contains(";", regex=False) | itype.eq("mixed")).to_numpy(dtype=bool)
+    multi_flags = pd.Series(
+        [bool(m) if h else pd.NA for m, h in zip(is_multi, has_intervention)],
+        index=out.index,
+        dtype="boolean",
+    )
+
+    out["arm_profiled"] = profiled.astype(str)
+    out["is_multi_factor"] = multi_flags
+    out["study_has_perturbed_arms"] = study_pert.astype(bool)
+    out["is_engineered_antigen"] = is_eng.astype(bool)
+    out["is_perturbed_arm"] = is_pert.astype(bool)
+    out["is_unperturbed_control_arm"] = is_unpert_ctrl.astype(bool)
+    out["is_unprofiled_arm"] = is_unprof.astype(bool)
+    out.attrs.update(observations.attrs)
+    return out
+
+
 __all__ = [
     "ARM_CONDITION_LINKAGE_VALUES",
     "CONDITION_PROVENANCE_COLUMNS",
@@ -784,6 +877,7 @@ __all__ = [
     "PERTURBED_INTERVENTION_TYPES",
     "PHYSIOLOGICAL_SAFETY_INTERVENTION_TYPES",
     "VALID_CONDITION_SCOPES",
+    "annotate_condition_flags",
     "clear_arm_condition_cache",
     "enrich_ms_conditions",
     "filter_ms_conditions",

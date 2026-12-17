@@ -46,7 +46,7 @@ def design_vaccine(
     and tests; their provenance is labeled in the manifest. Production defaults
     use live Hitlist observations, MHCflurry and Pepsickle.
     """
-    from .spanning import _resolve_alleles
+    from .mhc import resolve_alleles
 
     config = config or VaccineConfig()
     config.validate()
@@ -77,7 +77,7 @@ def design_vaccine(
         out = Path(output_dir)
         if out.exists() and any(out.iterdir()):
             raise ValueError(f"Output directory already contains files: {out}")
-    alleles = list(dict.fromkeys(_resolve_alleles(config.alleles, config.panel)))
+    alleles = list(dict.fromkeys(resolve_alleles(config.alleles, config.panel)))
     if not alleles:
         raise ValueError("Specify a nonempty HLA class-I allele panel")
     if any(not a.startswith(("HLA-A*", "HLA-B*", "HLA-C*")) for a in alleles):
@@ -116,7 +116,7 @@ def design_vaccine(
         inherit_alternate_haplotypes=True,
     )
     from .ms_conditions import filter_ms_conditions
-    from .vaccine_inputs import _concat_audit_rejections, filter_ms_modality
+    from .vaccine_inputs import concat_audit_rejections, filter_ms_modality
     from .vaccine_tissues import (
         tissue_map,
         verified_normal_ms,
@@ -145,7 +145,7 @@ def design_vaccine(
         exclude_unprofiled=True,
         return_rejected=True,
     )
-    rejected_full_hits = _concat_audit_rejections(rejected_modality_full, rejected_condition_full)
+    rejected_full_hits = concat_audit_rejections(rejected_modality_full, rejected_condition_full)
     normal_exclusions, verified_hits, normal_summary, normal_audit, normal_provenance = (
         pd.DataFrame(),
         pd.DataFrame(),

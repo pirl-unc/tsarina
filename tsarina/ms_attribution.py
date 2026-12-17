@@ -47,6 +47,7 @@ from .ms_conditions import (
     ENGINEERED_ANTIGEN_EXPRESSION_MODES,
     PERTURBED_INTERVENTION_TYPES,
     VALID_CONDITION_SCOPES,
+    annotate_condition_flags,
     filter_ms_conditions,
     validate_condition_scope,
 )
@@ -85,81 +86,6 @@ def _ensure_species_column(
         out[col] = series.where(series != "", default)
         return
     out[col] = default
-
-
-def _attach_derived_condition_flags(
-    attributed: pd.DataFrame,
-    *,
-    perturbed_pmids: frozenset[str] = frozenset(),
-) -> pd.DataFrame:
-    """Attach Tsarina's derived condition flags from Hitlist >=2.155.0 native columns."""
-    if attributed.empty:
-        attributed["arm_profiled"] = pd.Series(dtype=str)
-        attributed["is_multi_factor"] = pd.Series(dtype="boolean")
-        for col in (
-            "study_has_perturbed_arms",
-            "is_engineered_antigen",
-            "is_perturbed_arm",
-            "is_unperturbed_control_arm",
-            "is_unprofiled_arm",
-        ):
-            attributed[col] = pd.Series(dtype=bool)
-        return attributed
-
-    matched = attributed["ms_evidence_status"].astype("string").eq("matched")
-    profiled = (
-        attributed["profiled"].astype("string").fillna("").str.strip().str.lower()
-        if "profiled" in attributed.columns
-        else pd.Series("", index=attributed.index, dtype="string")
-    )
-    itype = (
-        attributed["intervention_type"].astype("string").fillna("").str.strip().str.lower()
-        if "intervention_type" in attributed.columns
-        else pd.Series("", index=attributed.index, dtype="string")
-    )
-    itypes = (
-        attributed["intervention_types"].astype("string").fillna("").str.strip().str.lower()
-        if "intervention_types" in attributed.columns
-        else pd.Series("", index=attributed.index, dtype="string")
-    )
-    ctrl = (
-        attributed["is_control_arm"].fillna(False).astype(bool)
-        if "is_control_arm" in attributed.columns
-        else pd.Series(False, index=attributed.index, dtype=bool)
-    )
-    modes = (
-        attributed["antigen_expression_mode"].astype("string").fillna("").str.strip().str.lower()
-        if "antigen_expression_mode" in attributed.columns
-        else pd.Series("", index=attributed.index, dtype="string")
-    )
-    pmids = (
-        attributed["pmid"].astype("string").fillna("").str.strip()
-        if "pmid" in attributed.columns
-        else pd.Series("", index=attributed.index, dtype="string")
-    )
-
-    is_eng = matched & modes.isin(ENGINEERED_ANTIGEN_EXPRESSION_MODES)
-    is_unprof = matched & profiled.eq("false")
-    is_pert = matched & itype.isin(PERTURBED_INTERVENTION_TYPES)
-    is_unpert_ctrl = matched & itype.eq("unperturbed_control") & ctrl & ~is_unprof & ~is_eng
-    study_pert = matched & (is_pert | pmids.isin(perturbed_pmids))
-
-    has_intervention = (matched & (itype.ne("") | itypes.ne(""))).to_numpy(dtype=bool)
-    is_multi = (itypes.str.contains(";", regex=False) | itype.eq("mixed")).to_numpy(dtype=bool)
-    multi_flags = pd.Series(
-        [bool(m) if h else pd.NA for m, h in zip(is_multi, has_intervention)],
-        index=attributed.index,
-        dtype="boolean",
-    )
-
-    attributed["arm_profiled"] = profiled.astype(str)
-    attributed["is_multi_factor"] = multi_flags
-    attributed["study_has_perturbed_arms"] = study_pert.astype(bool)
-    attributed["is_engineered_antigen"] = is_eng.astype(bool)
-    attributed["is_perturbed_arm"] = is_pert.astype(bool)
-    attributed["is_unperturbed_control_arm"] = is_unpert_ctrl.astype(bool)
-    attributed["is_unprofiled_arm"] = is_unprof.astype(bool)
-    return attributed
 
 
 def attribute_ms_evidence(
@@ -232,7 +158,7 @@ def attribute_ms_evidence(
         dataset_version=dataset_version,
     )
 
-    out = _attach_derived_condition_flags(out, perturbed_pmids=perturbed_pmids)
+    out = annotate_condition_flags(out, perturbed_pmids=perturbed_pmids)
     _ensure_species_column(out, "host_species", ctx.host_species, source_col="host_organism")
     _ensure_species_column(
         out,

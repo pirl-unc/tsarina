@@ -101,7 +101,7 @@ def test_personalized_targets_admits_sex_safe_reproductive_and_filters_ineligibl
         lambda **kw: type("P", (), {"non_cta": {"BG1", "BG2"}})(),
     )
     monkeypatch.setattr(
-        "tsarina.peptides._reference_overlapping_peptides",
+        "tsarina.peptides.reference_overlapping_peptides",
         lambda candidate_peptides, **kw: candidate_peptides & {"BGOVERLAP"},
     )
 

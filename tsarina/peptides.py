@@ -97,7 +97,7 @@ def _cta_gene_ids_for_names(gene_names: Iterable[str] | None) -> list[str]:
 
 
 @lru_cache(maxsize=4)
-def _non_cta_gene_ids(ensembl_release: int) -> frozenset[str]:
+def non_cta_gene_ids_for_release(ensembl_release: int) -> frozenset[str]:
     """Cached frozenset of non-CTA Ensembl gene IDs for a release.
 
     Pre-building the frozenset means downstream
@@ -113,11 +113,29 @@ def _non_cta_gene_ids(ensembl_release: int) -> frozenset[str]:
 
 
 @lru_cache(maxsize=4)
-def _cta_gene_ids(ensembl_release: int) -> frozenset[str]:
+def cta_gene_ids_for_release(ensembl_release: int) -> frozenset[str]:
     """Cached frozenset of CTA Ensembl gene IDs for a release."""
     from .partition import CTA_partition_gene_ids
 
     return frozenset(CTA_partition_gene_ids(ensembl_release).cta)
+
+
+def proteome_kmers(
+    sequences: dict[str, str] | list[str] | tuple[str, ...],
+    lengths: tuple[int, ...],
+) -> frozenset[str]:
+    """Extract all contiguous k-mers of ``lengths`` from *sequences*."""
+    values = sequences.values() if isinstance(sequences, dict) else sequences
+    kmers: set[str] = set()
+    for seq in values:
+        if not seq:
+            continue
+        seq_str = str(seq)
+        n = len(seq_str)
+        for k in lengths:
+            for i in range(n - k + 1):
+                kmers.add(seq_str[i : i + k])
+    return frozenset(kmers)
 
 
 def gene_peptides(
@@ -320,13 +338,13 @@ def _non_cta_overlapping_peptides(
     if not candidate_peptides:
         return set()
 
-    non_cta_gene_ids = sorted(_non_cta_gene_ids(ensembl_release))
+    non_cta_gene_ids = sorted(non_cta_gene_ids_for_release(ensembl_release))
     _report_progress(
         on_progress,
         f"Scanning {len(non_cta_gene_ids)} non-CTA genes for overlapping "
         f"{','.join(str(length) for length in lengths)}-mers...",
     )
-    seen = _reference_overlapping_peptides(
+    seen = reference_overlapping_peptides(
         candidate_peptides,
         ensembl_release=ensembl_release,
         lengths=lengths,
@@ -341,7 +359,7 @@ def _non_cta_overlapping_peptides(
     return seen
 
 
-def _reference_overlapping_peptides(
+def reference_overlapping_peptides(
     candidate_peptides: set[str],
     *,
     ensembl_release: int,

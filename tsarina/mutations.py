@@ -390,14 +390,14 @@ def mutant_peptides(
     out = pd.DataFrame(rows)
     if require_human_exclusive and not out.empty:
         if host_proteins is not None:
-            from .viral import _proteome_kmers_from_sequences
+            from .peptides import proteome_kmers
 
-            host_peptides = _proteome_kmers_from_sequences(host_proteins, tuple(lengths))
+            host_peptides = proteome_kmers(host_proteins, tuple(lengths))
             out = out[~out["peptide"].isin(host_peptides)].reset_index(drop=True)
         elif ctx.is_human_host:
-            from .peptides import _reference_overlapping_peptides
+            from .peptides import reference_overlapping_peptides
 
-            human_peptides = _reference_overlapping_peptides(
+            human_peptides = reference_overlapping_peptides(
                 set(out["peptide"]),
                 ensembl_release=ensembl_release,
                 lengths=lengths,
