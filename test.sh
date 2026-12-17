@@ -26,13 +26,26 @@ case "$(uname -s)" in
     *)      OS=unknown ;;
 esac
 
+sysctl_bin() {
+    if command -v sysctl >/dev/null 2>&1; then
+        command -v sysctl
+    elif [[ -x /usr/sbin/sysctl ]]; then
+        echo /usr/sbin/sysctl
+    else
+        return 1
+    fi
+}
+
 cpu_count() {
     local n=""
     if command -v getconf >/dev/null 2>&1; then
         n=$(getconf _NPROCESSORS_ONLN 2>/dev/null || true)
     fi
     if [[ -z "$n" && "$OS" == "macos" ]]; then
-        n=$(sysctl -n hw.logicalcpu 2>/dev/null || true)
+        local sc=""
+        if sc=$(sysctl_bin); then
+            n=$("$sc" -n hw.logicalcpu 2>/dev/null || true)
+        fi
     fi
     if [[ -z "$n" && -r /proc/cpuinfo ]]; then
         n=$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || true)
@@ -50,13 +63,21 @@ cpu_cap() {
 }
 
 mac_available_bytes() {
-    local page_size
-    page_size=$(sysctl -n hw.pagesize 2>/dev/null) || return 1
-    vm_stat 2>/dev/null | awk -v ps="$page_size" '
+    local sc page_size
+    sc=$(sysctl_bin) || return 1
+    page_size=$("$sc" -n hw.pagesize 2>/dev/null) || return 1
+    local vm_cmd="vm_stat"
+    if ! command -v vm_stat >/dev/null 2>&1 && [[ -x /usr/bin/vm_stat ]]; then
+        vm_cmd="/usr/bin/vm_stat"
+    fi
+    "$vm_cmd" 2>/dev/null | awk -v ps="$page_size" '
         /Pages free/        { gsub(/\./, "", $3); free     = $3 }
         /Pages inactive/    { gsub(/\./, "", $3); inactive = $3 }
         /Pages speculative/ { gsub(/\./, "", $3); spec     = $3 }
-        END { print (free + inactive + spec) * ps }
+        END {
+            total = (free + inactive + spec) * ps
+            if (total > 0) print total
+        }
     '
 }
 
@@ -93,8 +114,8 @@ if avail=$(available_bytes 2>/dev/null) && [[ -n "$avail" ]]; then
     AVAIL_GB=$(awk -v b="$avail" 'BEGIN { printf "%.1f", b / 1024^3 }')
     mem_note="ram_free=${AVAIL_GB}GB mem_cap=${MEM_CAP}"
 else
-    MEM_CAP=$CPU_CAP
-    mem_note="ram_free=? (probe unavailable) mem_cap=cpu_cap"
+    if (( CPU_CAP < 2 )); then MEM_CAP=$CPU_CAP; else MEM_CAP=2; fi
+    mem_note="ram_free=? (probe unavailable) mem_cap=${MEM_CAP} (conservative fallback)"
 fi
 
 if (( CPU_CAP < MEM_CAP )); then WORKERS=$CPU_CAP; else WORKERS=$MEM_CAP; fi

@@ -66,6 +66,10 @@ class _RawEvidenceBucket(TypedDict):
     ms_in_healthy_tissue: bool
     ms_restriction_evidence: set[str]
     ms_predicted_restriction_hit_count: int
+    ms_intervention_types: set[str]
+    ms_antigen_expression_modes: set[str]
+    ms_perturbed_hit_count: int
+    ms_engineered_hit_count: int
 
 
 class _FinalizedEvidenceBucket(TypedDict):
@@ -78,6 +82,10 @@ class _FinalizedEvidenceBucket(TypedDict):
     ms_in_healthy_tissue: bool
     ms_restriction_evidence: str
     ms_predicted_restriction_hit_count: int
+    ms_intervention_types: str
+    ms_antigen_expression_modes: str
+    ms_perturbed_hit_count: int
+    ms_engineered_hit_count: int
 
 
 class _TcgaPanelSummary(TypedDict):
@@ -458,6 +466,10 @@ _LONG_OUTPUT_COLUMNS: tuple[str, ...] = (
     "ms_in_healthy_tissue",
     "ms_restriction_evidence",
     "ms_predicted_restriction_hit_count",
+    "ms_intervention_types",
+    "ms_antigen_expression_modes",
+    "ms_perturbed_hit_count",
+    "ms_engineered_hit_count",
     "ms_detectability_note",
     "unsafe_near_self_1mm_pct",
     "clinical_cleared_epitope",
@@ -533,6 +545,7 @@ def spanning_pmhc_set(
     max_near_self_1mm_matches: int | None = None,
     near_self_background: str = "Unsafe",
     near_self_background_proteins: pd.DataFrame | dict[str, str] | Iterable[str] | None = None,
+    ms_condition_scope: str = "endogenous_only",
 ) -> pd.DataFrame:
     """Build a CTA x HLA pMHC panel matrix.
 
@@ -715,6 +728,9 @@ def spanning_pmhc_set(
         raise ValueError(f"cta_count must be >= 1, got {cta_count!r}")
     if peptides_per_cell < 1:
         raise ValueError(f"peptides_per_cell must be >= 1, got {peptides_per_cell!r}")
+    from .ms_conditions import validate_condition_scope
+
+    norm_ms_condition_scope = validate_condition_scope(ms_condition_scope)
     keep_empty_ctas = ctas is not None if include_empty_ctas is None else include_empty_ctas
 
     if max_percentile is not None:
@@ -829,6 +845,7 @@ def spanning_pmhc_set(
             progress_bar=progress_bar,
             score_chunk_size=score_chunk_size,
             progress_file=progress_file,
+            ms_condition_scope=norm_ms_condition_scope,
         )
         if not batch_selected.empty:
             selected_frames.append(batch_selected)
@@ -1008,6 +1025,9 @@ def spanning_pmhc_set(
         out.attrs["near_self_1mm_screened"] = True
         out.attrs["near_self_background"] = near_self_background
         out.attrs["near_self_max_matches"] = max_near_self_1mm_matches
+    out.attrs["ms_condition_scope"] = norm_ms_condition_scope
+    if isinstance(out.attrs.get("panel_summary"), dict):
+        out.attrs["panel_summary"]["ms_condition_scope"] = norm_ms_condition_scope
     return out
 
 
@@ -1380,6 +1400,7 @@ def _select_cta_batch(
     score_chunk_size: int | None = None,
     progress_file: TextIO | None = None,
     evidence_package: str | Path | None = None,
+    ms_condition_scope: str = "endogenous_only",
 ) -> pd.DataFrame:
     if not cta_list:
         return _empty_selected_frame()
@@ -1442,6 +1463,14 @@ def _select_cta_batch(
             "`tsarina build mhc-bundle --force`."
         ) from e
     _report_progress(on_progress, f"Loaded {len(hits)} public MS evidence rows.")
+    if not hits.empty:
+        from .ms_conditions import filter_ms_conditions
+
+        hits = filter_ms_conditions(
+            hits,
+            condition_scope=ms_condition_scope,
+            exclude_unprofiled=True,
+        )
 
     if enforce_live_ms_safety:
         pep_df = _filter_peptides_by_live_ms_safety(
@@ -2276,6 +2305,10 @@ def _new_evidence_bucket() -> _RawEvidenceBucket:
         "ms_in_healthy_tissue": False,
         "ms_restriction_evidence": set(),
         "ms_predicted_restriction_hit_count": 0,
+        "ms_intervention_types": set(),
+        "ms_antigen_expression_modes": set(),
+        "ms_perturbed_hit_count": 0,
+        "ms_engineered_hit_count": 0,
     }
 
 
@@ -2320,6 +2353,16 @@ def _add_evidence(
         bucket["ms_predicted_restriction_hit_count"] = (
             bucket["ms_predicted_restriction_hit_count"] + 1
         )
+    it = row.get("intervention_type")
+    if isinstance(it, str) and it.strip():
+        bucket["ms_intervention_types"].add(it.strip().lower())
+    expr = row.get("antigen_expression_mode")
+    if isinstance(expr, str) and expr.strip():
+        bucket["ms_antigen_expression_modes"].add(expr.strip().lower())
+    if _is_truthy(row.get("is_perturbed_arm", False)):
+        bucket["ms_perturbed_hit_count"] = bucket["ms_perturbed_hit_count"] + 1
+    if _is_truthy(row.get("is_engineered_antigen", False)):
+        bucket["ms_engineered_hit_count"] = bucket["ms_engineered_hit_count"] + 1
 
 
 def _merge_raw_evidence_buckets(*buckets: _RawEvidenceBucket | None) -> _RawEvidenceBucket:
@@ -2340,6 +2383,14 @@ def _merge_raw_evidence_buckets(*buckets: _RawEvidenceBucket | None) -> _RawEvid
             merged["ms_predicted_restriction_hit_count"]
             + bucket["ms_predicted_restriction_hit_count"]
         )
+        merged["ms_intervention_types"].update(bucket["ms_intervention_types"])
+        merged["ms_antigen_expression_modes"].update(bucket["ms_antigen_expression_modes"])
+        merged["ms_perturbed_hit_count"] = (
+            merged["ms_perturbed_hit_count"] + bucket["ms_perturbed_hit_count"]
+        )
+        merged["ms_engineered_hit_count"] = (
+            merged["ms_engineered_hit_count"] + bucket["ms_engineered_hit_count"]
+        )
     return merged
 
 
@@ -2359,6 +2410,10 @@ def _finalize_evidence_bucket(bucket: _RawEvidenceBucket) -> _FinalizedEvidenceB
         "ms_in_healthy_tissue": bucket["ms_in_healthy_tissue"],
         "ms_restriction_evidence": ";".join(sorted(bucket["ms_restriction_evidence"])),
         "ms_predicted_restriction_hit_count": bucket["ms_predicted_restriction_hit_count"],
+        "ms_intervention_types": ";".join(sorted(bucket["ms_intervention_types"])),
+        "ms_antigen_expression_modes": ";".join(sorted(bucket["ms_antigen_expression_modes"])),
+        "ms_perturbed_hit_count": bucket["ms_perturbed_hit_count"],
+        "ms_engineered_hit_count": bucket["ms_engineered_hit_count"],
     }
 
 
@@ -2420,6 +2475,11 @@ def _build_evidence_stats(
     stats: dict[tuple[str, str | None, str], _RawEvidenceBucket] = {}
     if hits.empty or "peptide" not in hits.columns:
         return {}
+
+    from .ms_conditions import CONDITION_PROVENANCE_COLUMNS, enrich_ms_conditions
+
+    if not (set(CONDITION_PROVENANCE_COLUMNS) <= set(hits.columns)):
+        hits = enrich_ms_conditions(hits)
 
     panel_alleles = set(allele_list)
     typed_ms_peptides: set[str] = set()
@@ -2581,6 +2641,10 @@ def _candidate_rows(
                 "ms_in_healthy_tissue": False,
                 "ms_restriction_evidence": "",
                 "ms_predicted_restriction_hit_count": 0,
+                "ms_intervention_types": "",
+                "ms_antigen_expression_modes": "",
+                "ms_perturbed_hit_count": 0,
+                "ms_engineered_hit_count": 0,
             }
 
         assert evidence is not None
@@ -2603,6 +2667,10 @@ def _candidate_rows(
                 "ms_predicted_restriction_hit_count": evidence[
                     "ms_predicted_restriction_hit_count"
                 ],
+                "ms_intervention_types": evidence["ms_intervention_types"],
+                "ms_antigen_expression_modes": evidence["ms_antigen_expression_modes"],
+                "ms_perturbed_hit_count": evidence["ms_perturbed_hit_count"],
+                "ms_engineered_hit_count": evidence["ms_engineered_hit_count"],
                 "ms_detectability_note": "",
                 "unsafe_near_self_1mm_pct": pd.NA,
                 "clinical_cleared_epitope": False,
@@ -2707,6 +2775,14 @@ def _to_long(
         out["ms_restriction_evidence"] = ""
     if "ms_predicted_restriction_hit_count" not in out.columns:
         out["ms_predicted_restriction_hit_count"] = 0
+    if "ms_intervention_types" not in out.columns:
+        out["ms_intervention_types"] = ""
+    if "ms_antigen_expression_modes" not in out.columns:
+        out["ms_antigen_expression_modes"] = ""
+    if "ms_perturbed_hit_count" not in out.columns:
+        out["ms_perturbed_hit_count"] = 0
+    if "ms_engineered_hit_count" not in out.columns:
+        out["ms_engineered_hit_count"] = 0
     for col in near_self_cols:
         if col not in out.columns:
             out[col] = 0 if col == "near_self_1mm_count" else ""

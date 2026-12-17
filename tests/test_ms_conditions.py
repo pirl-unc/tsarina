@@ -515,3 +515,325 @@ def test_personalized_targets_surfaces_condition_provenance_and_scope():
     assert out_endo.attrs["ms_condition_scope"] == "endogenous_only"
     assert int(out_endo.loc["ENDOPEPAA", "ms_hit_count"]) == 1
     assert int(out_endo.loc["OVEREXPAA", "ms_hit_count"]) == 0
+
+
+def test_spanning_evidence_stats_and_panel_condition_scope(monkeypatch):
+    """spanning_pmhc_set defaults to endogenous_only and surfaces MS condition provenance."""
+    from tsarina import spanning
+
+    pep_df = pd.DataFrame(
+        {
+            "gene_name": ["MAGEA4", "MAGEA4", "MAGEA4"],
+            "gene_id": ["ENSG00000147381"] * 3,
+            "peptide": ["ENDOPEPAA", "CYTOPEPAA", "OVEREXPAA"],
+            "length": [9, 9, 9],
+        }
+    )
+    hits = pd.DataFrame(
+        {
+            "peptide": ["ENDOPEPAA", "CYTOPEPAA", "OVEREXPAA", "UNPROFAAA"],
+            "mhc_restriction": ["HLA-A*02:01"] * 4,
+            "is_monoallelic": [True] * 4,
+            "src_cancer": [True, True, False, True],
+            "src_healthy_tissue": [False] * 4,
+            "pmid": ["111", "31844290", "36656713", "999"],
+            "intervention_type": ["unperturbed_control", "cytokine", "", "unperturbed_control"],
+            "is_control_arm": [True, False, pd.NA, True],
+            "arm_profiled": ["true", "true", "", "false"],
+            "antigen_expression_mode": [
+                "endogenous",
+                "endogenous",
+                "overexpressed_transgene",
+                "endogenous",
+            ],
+        }
+    )
+    scores = pd.DataFrame(
+        {
+            "peptide": ["ENDOPEPAA", "CYTOPEPAA", "OVEREXPAA"],
+            "allele": ["HLA-A*02:01"] * 3,
+            "presentation_percentile": [0.4, 0.5, 0.6],
+            "presentation_score": [0.9, 0.85, 0.8],
+            "affinity_nm": [30.0, 40.0, 50.0],
+            "affinity_percentile": [0.3, 0.4, 0.5],
+        }
+    )
+    monkeypatch.setattr(spanning, "_resolve_peptides", lambda **kw: pep_df)
+    monkeypatch.setattr("tsarina.ms_evidence.load_public_ms_hits", lambda *a, **kw: hits)
+    monkeypatch.setattr(spanning, "_score_presentations", lambda **kw: scores)
+
+    # Default endogenous_only drops OVEREXPAA, keeps ENDOPEPAA + CYTOPEPAA with provenance.
+    out_default = spanning.spanning_pmhc_set(
+        ctas=["MAGEA4"],
+        alleles=["HLA-A*02:01"],
+        output_format="long",
+    ).set_index("peptide")
+    assert out_default.attrs["ms_condition_scope"] == "endogenous_only"
+    assert out_default.attrs["panel_summary"]["ms_condition_scope"] == "endogenous_only"
+    assert set(out_default.index) == {"ENDOPEPAA", "CYTOPEPAA"}
+    assert out_default.loc["CYTOPEPAA", "ms_intervention_types"] == "cytokine"
+    assert int(out_default.loc["CYTOPEPAA", "ms_perturbed_hit_count"]) == 1
+    assert int(out_default.loc["ENDOPEPAA", "ms_perturbed_hit_count"]) == 0
+
+    # exclude_perturbed drops CYTOPEPAA too.
+    out_nopert = spanning.spanning_pmhc_set(
+        ctas=["MAGEA4"],
+        alleles=["HLA-A*02:01"],
+        output_format="long",
+        ms_condition_scope="exclude_perturbed",
+    )
+    assert list(out_nopert["peptide"]) == ["ENDOPEPAA"]
+
+    # all retains OVEREXPAA with engineered hit count.
+    out_all = spanning.spanning_pmhc_set(
+        ctas=["MAGEA4"],
+        alleles=["HLA-A*02:01"],
+        output_format="long",
+        ms_condition_scope="all",
+    ).set_index("peptide")
+    assert set(out_all.index) == {"ENDOPEPAA", "CYTOPEPAA", "OVEREXPAA"}
+    assert int(out_all.loc["OVEREXPAA", "ms_engineered_hit_count"]) == 1
+
+    with pytest.raises(ValueError, match="Invalid condition_scope"):
+        spanning.spanning_pmhc_set(
+            ctas=["MAGEA4"],
+            alleles=["HLA-A*02:01"],
+            ms_condition_scope="bad_scope",
+        )
+
+
+def test_vaccine_config_panel_support_and_tissue_map_conditions(monkeypatch):
+    """VaccineConfig, panel_ms_support audit rejections, and tissue_map propagate conditions."""
+    from tsarina.vaccine_construct import VaccineConfig
+    from tsarina.vaccine_inputs import panel_ms_support
+    from tsarina.vaccine_tissues import TISSUE_COLUMNS, tissue_map
+
+    cfg = VaccineConfig()
+    assert cfg.ms_condition_scope == "endogenous_only"
+    cfg.validate()
+    with pytest.raises(ValueError, match="Invalid condition_scope"):
+        VaccineConfig(ms_condition_scope="invalid_scope").validate()
+
+    hits = pd.DataFrame(
+        [
+            {
+                "peptide": "ACDEFGHIK",
+                "mhc_class": "I",
+                "species": "Homo sapiens",
+                "mhc_restriction": "HLA-A*02:01",
+                "is_monoallelic": True,
+                "assay_method": "cellular MHC/mass spectrometry",
+                "qualitative_measurement": "Positive",
+                "src_cancer": True,
+                "src_healthy_tissue": False,
+                "provenance_id": "p1",
+                "pmid": "111",
+                "intervention_type": "unperturbed_control",
+                "is_control_arm": True,
+                "arm_profiled": "true",
+                "antigen_expression_mode": "endogenous",
+            },
+            {
+                "peptide": "CYTOPEPTD",
+                "mhc_class": "I",
+                "species": "Homo sapiens",
+                "mhc_restriction": "HLA-A*02:01",
+                "is_monoallelic": True,
+                "assay_method": "cellular MHC/mass spectrometry",
+                "qualitative_measurement": "Positive",
+                "src_cancer": True,
+                "src_healthy_tissue": False,
+                "provenance_id": "p2",
+                "pmid": "31844290",
+                "intervention_type": "cytokine",
+                "is_control_arm": False,
+                "arm_profiled": "true",
+                "antigen_expression_mode": "endogenous",
+            },
+            {
+                "peptide": "PULSEDPEP",
+                "mhc_class": "I",
+                "species": "Homo sapiens",
+                "mhc_restriction": "HLA-A*02:01",
+                "is_monoallelic": True,
+                "assay_method": "cellular MHC/mass spectrometry",
+                "qualitative_measurement": "Positive",
+                "src_cancer": True,
+                "src_healthy_tissue": False,
+                "provenance_id": "p3",
+                "pmid": "38920720",
+                "intervention_type": "",
+                "is_control_arm": pd.NA,
+                "arm_profiled": "",
+                "antigen_expression_mode": "exogenous_pulsed",
+            },
+            {
+                "peptide": "UNPROFPEP",
+                "mhc_class": "I",
+                "species": "Homo sapiens",
+                "mhc_restriction": "HLA-A*02:01",
+                "is_monoallelic": True,
+                "assay_method": "cellular MHC/mass spectrometry",
+                "qualitative_measurement": "Positive",
+                "src_cancer": True,
+                "src_healthy_tissue": False,
+                "provenance_id": "p4",
+                "pmid": "999",
+                "intervention_type": "unperturbed_control",
+                "is_control_arm": True,
+                "arm_profiled": "false",
+                "antigen_expression_mode": "endogenous",
+            },
+        ]
+    )
+
+    def _fake_score(peptides, alleles, predictor="mhcflurry"):
+        return pd.DataFrame(
+            [
+                {
+                    "peptide": p,
+                    "allele": a,
+                    "affinity_nm": 50.0,
+                    "presentation_percentile": 0.2,
+                    "presentation_score": 0.95,
+                    "affinity_percentile": 0.2,
+                }
+                for p in peptides
+                for a in alleles
+            ]
+        )
+
+    monkeypatch.setattr("tsarina.scoring.score_presentation", _fake_score)
+
+    peps = set(hits["peptide"])
+    # Default endogenous_only keeps ACDEFGHIK + CYTOPEPTD and records PULSEDPEP + UNPROFPEP in rejected audit.
+    sup = panel_ms_support(peps, ["HLA-A*02:01"], hits=hits, mode="sample_affinity")
+    assert sup.attrs["ms_condition_scope"] == "endogenous_only"
+    assert set(sup["peptide"]) == {"ACDEFGHIK", "CYTOPEPTD"}
+    rej = sup.attrs["rejected_ms_observations"].set_index("peptide")["rejection_reason"].to_dict()
+    assert rej == {
+        "PULSEDPEP": "exogenous_pulsed_antigen",
+        "UNPROFPEP": "unprofiled_arm",
+    }
+    assigns = sup.attrs["ms_assignments"].set_index("peptide")
+    assert assigns.loc["CYTOPEPTD", "intervention_type"] == "cytokine"
+    assert assigns.loc["ACDEFGHIK", "antigen_expression_mode"] == "endogenous"
+
+    # exclude_perturbed also rejects CYTOPEPTD with perturbed_ms_arm.
+    sup_np = panel_ms_support(
+        peps,
+        ["HLA-A*02:01"],
+        hits=hits,
+        mode="presentation",
+        condition_scope="exclude_perturbed",
+    )
+    assert list(sup_np["peptide"]) == ["ACDEFGHIK"]
+    rej_np = (
+        sup_np.attrs["rejected_ms_observations"].set_index("peptide")["rejection_reason"].to_dict()
+    )
+    assert rej_np["CYTOPEPTD"] == "perturbed_ms_arm"
+
+    # tissue_map surfaces condition provenance columns.
+    proteins = pd.DataFrame(
+        [{"proteoform_key": "MAGEA4", "name": "MAGEA4", "sequence": "MMMACDEFGHIKCYTOPEPTDMMM"}]
+    )
+    intervals = pd.DataFrame([{"proteoform_key": "MAGEA4", "start": 0, "end": 24}])
+    tmap = tissue_map(proteins, hits.iloc[:2], intervals, [], assigns.reset_index())
+    assert set(TISSUE_COLUMNS) == set(tmap.columns)
+    tmap_idx = tmap.set_index("peptide")
+    assert tmap_idx.loc["CYTOPEPTD", "intervention_type"] == "cytokine"
+    assert bool(tmap_idx.loc["ACDEFGHIK", "is_control_arm"]) is True
+
+
+def test_cli_parsers_and_handlers_wire_ms_condition_scope(tmp_path):
+    """All four CLI subcommands expose and forward --ms-condition-scope (and --include-engineered-ms)."""
+    from unittest.mock import patch
+
+    from tsarina import cli, cli_hits, cli_personalize, cli_spanning, cli_vaccine
+
+    parser = cli.build_parser()
+
+    # 1. hits parser defaults & explicit flags + healthy-tissue handler forwarding
+    args_hits = parser.parse_args(
+        [
+            "hits",
+            "--gene",
+            "MAGEA4",
+            "--healthy-tissue",
+            "--include-engineered-ms",
+            "-o",
+            str(tmp_path / "h.csv"),
+        ]
+    )
+    assert args_hits.ms_condition_scope == "all"
+    assert args_hits.include_engineered_ms is True
+    empty_h = pd.DataFrame(columns=tsarina.ms_evidence.CTA_HEALTHY_TISSUE_MS_COLUMNS)
+    with patch("tsarina.ms_evidence.cta_healthy_tissue_ms_hits", return_value=empty_h) as mock_h:
+        cli_hits.handle(args_hits)
+    assert mock_h.call_args.kwargs["include_engineered"] is True
+
+    args_hits_scope = parser.parse_args(
+        ["hits", "--gene", "MAGEA4", "--ms-condition-scope", "exclude_perturbed"]
+    )
+    assert args_hits_scope.ms_condition_scope == "exclude_perturbed"
+
+    # 2. personalize parser + handler forwarding
+    args_pers = parser.parse_args(
+        [
+            "personalize",
+            "--hla",
+            "HLA-A*02:01",
+            "--cta",
+            "MAGEA4",
+            "--ms-condition-scope",
+            "unperturbed_control_only",
+            "-o",
+            str(tmp_path / "p.csv"),
+        ]
+    )
+    assert args_pers.ms_condition_scope == "unperturbed_control_only"
+    with patch(
+        "tsarina.personalize.personalized_targets",
+        return_value=pd.DataFrame(columns=["peptide", "category", "source"]),
+    ) as mock_p:
+        cli_personalize.handle(args_pers)
+    assert mock_p.call_args.kwargs["ms_condition_scope"] == "unperturbed_control_only"
+
+    # 3. panel (spanning) parser + handler forwarding
+    args_pan = parser.parse_args(
+        [
+            "panel",
+            "--ctas",
+            "MAGEA4",
+            "--alleles",
+            "HLA-A*02:01",
+            "--ms-condition-scope",
+            "exclude_perturbed",
+            "-o",
+            str(tmp_path / "pan.csv"),
+        ]
+    )
+    assert args_pan.ms_condition_scope == "exclude_perturbed"
+    with patch(
+        "tsarina.spanning.spanning_pmhc_set",
+        return_value=pd.DataFrame(columns=["cta", "HLA-A*02:01"]),
+    ) as mock_s:
+        cli_spanning.handle(args_pan)
+    assert mock_s.call_args.kwargs["ms_condition_scope"] == "exclude_perturbed"
+
+    # 4. vaccine parser + handler forwarding into VaccineConfig
+    args_vac_default = parser.parse_args(["vaccine", "-o", str(tmp_path / "v1")])
+    assert args_vac_default.ms_condition_scope == "endogenous_only"
+    args_vac = parser.parse_args(
+        ["vaccine", "-o", str(tmp_path / "v2"), "--ms-condition-scope", "exclude_perturbed"]
+    )
+    captured: list[tsarina.VaccineConfig] = []
+
+    def _fake_design(config, **kw):
+        captured.append(config)
+        return {"design": None, "status": "no_ms_supported_construct"}
+
+    with patch("tsarina.vaccine.design_vaccine", side_effect=_fake_design):
+        cli_vaccine.handle(args_vac)
+    assert len(captured) == 1
+    assert captured[0].ms_condition_scope == "exclude_perturbed"

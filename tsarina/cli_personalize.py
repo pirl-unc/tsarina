@@ -427,6 +427,18 @@ def build_parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
         ),
     )
     evidence.add_argument(
+        "--ms-condition-scope",
+        choices=("all", "endogenous_only", "exclude_perturbed", "unperturbed_control_only"),
+        default="all",
+        help=(
+            "Filter MS observations by Hitlist 2.150.0 arm-condition and "
+            "antigen-expression provenance: 'all' by default; "
+            "'endogenous_only' excludes exogenous/overexpressed/minigene rows; "
+            "'exclude_perturbed' also drops perturbed arms; "
+            "'unperturbed_control_only' requires verified unperturbed control arms."
+        ),
+    )
+    evidence.add_argument(
         "--no-score",
         action="store_true",
         help="Disable MHC presentation scoring (skip topiary).",
@@ -564,6 +576,7 @@ def handle(args: argparse.Namespace) -> None:
             patient_sex=getattr(args, "sex", None),
             sex_eligibility=getattr(args, "sex_eligibility", "all_adult"),
             ms_evidence_scope=getattr(args, "ms_evidence_scope", "all"),
+            ms_condition_scope=getattr(args, "ms_condition_scope", "all"),
             **extra_kwargs,
         )
     except (DatasetNotRegisteredError, ValueError) as e:

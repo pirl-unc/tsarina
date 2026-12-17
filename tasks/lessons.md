@@ -204,3 +204,9 @@
   against the real data directory. Use `--help` or `--dry-run`, and isolate CLI
   tests with `HITLIST_DATA_DIR` (hitlist reads that variable; `TSARINA_DATA_DIR`
   is read by nothing).
+- Always keep `/usr/sbin:/sbin` on `PATH` (and cap `TEST_SH_MAX` when sibling
+  sessions share the laptop) when running `./test.sh` or `./deploy.sh`. On macOS
+  `sysctl` lives in `/usr/sbin/sysctl`; omitting `/usr/sbin` caused `test.sh`'s
+  RAM probe to fail and fall back to 8 xdist workers. `test.sh` now resolves
+  `/usr/sbin/sysctl` explicitly and falls back conservatively to at most 2
+  workers if a RAM probe is ever unavailable.

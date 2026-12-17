@@ -115,7 +115,8 @@ def design_vaccine(
         inputs.cta_gene_ids,
         inherit_alternate_haplotypes=True,
     )
-    from .vaccine_inputs import filter_ms_modality
+    from .ms_conditions import filter_ms_conditions
+    from .vaccine_inputs import _concat_audit_rejections, filter_ms_modality
     from .vaccine_tissues import (
         tissue_map,
         verified_normal_ms,
@@ -137,7 +138,14 @@ def design_vaccine(
     else:
         full_hits = inputs.ms_hits.copy()
     raw_hits = full_hits
-    full_hits, rejected_full_hits = filter_ms_modality(raw_hits)
+    full_hits, rejected_modality_full = filter_ms_modality(raw_hits)
+    full_hits, rejected_condition_full = filter_ms_conditions(
+        full_hits,
+        condition_scope=config.ms_condition_scope,
+        exclude_unprofiled=True,
+        return_rejected=True,
+    )
+    rejected_full_hits = _concat_audit_rejections(rejected_modality_full, rejected_condition_full)
     normal_exclusions, verified_hits, normal_summary, normal_audit, normal_provenance = (
         pd.DataFrame(),
         pd.DataFrame(),
@@ -236,6 +244,7 @@ def design_vaccine(
             mode=config.ms_support_mode,
             affinity_nm=config.ms_affinity_nm,
             allow_untyped=config.allow_untyped_ms,
+            condition_scope=config.ms_condition_scope,
         )
         segments, ligand_rows = supported_segments(candidates, intervals, support)
         supported_keys = {s.proteoform_key for s in segments}
@@ -439,6 +448,7 @@ def design_vaccine(
                 mode=config.ms_support_mode,
                 affinity_nm=config.ms_affinity_nm,
                 allow_untyped=config.allow_untyped_ms,
+                condition_scope=config.ms_condition_scope,
             )
             screened_segments, screened_ligand_rows = supported_segments(
                 candidates, intervals, support
@@ -806,6 +816,7 @@ def design_vaccine(
         if config.selection_mode == "budget"
         else None,
         "verified_normal_ms": normal_provenance,
+        "ms_condition_scope": config.ms_condition_scope,
     }
     status = (
         "insufficient_supported_proteoforms"

@@ -193,6 +193,19 @@ def build_parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
         ),
     )
     filters.add_argument(
+        "--ms-condition-scope",
+        choices=("all", "endogenous_only", "exclude_perturbed", "unperturbed_control_only"),
+        default="all",
+        help=(
+            "Filter MS observations by Hitlist 2.150.0 arm-condition and "
+            "antigen-expression provenance: 'all' by default; "
+            "'endogenous_only' excludes exogenous_pulsed, overexpressed_transgene, "
+            "and minigene rows; 'exclude_perturbed' also drops observations "
+            "linked to perturbed arms; 'unperturbed_control_only' requires "
+            "verified unperturbed control arms."
+        ),
+    )
+    filters.add_argument(
         "--mono-allelic-only",
         action="store_true",
         help=(
@@ -283,6 +296,14 @@ def build_parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
         choices=("all_adult", "sex_organ_only"),
         default="all_adult",
         help="Eligibility policy when --sex is used with --healthy-tissue, default all_adult.",
+    )
+    modes.add_argument(
+        "--include-engineered-ms",
+        action="store_true",
+        help=(
+            "With --healthy-tissue, retain exogenous_pulsed, overexpressed_transgene, "
+            "and minigene MS rows alongside endogenous healthy-somatic hits."
+        ),
     )
     modes.add_argument(
         "--format",
@@ -522,13 +543,33 @@ def handle(args: argparse.Namespace) -> None:
         _warn_ignored_flags("--healthy-tissue", ignored)
         from .ms_evidence import cta_healthy_tissue_ms_hits
 
-        if getattr(args, "sex", None) is not None:
+        patient_sex = getattr(args, "sex", None)
+        include_eng = bool(getattr(args, "include_engineered_ms", False))
+        if patient_sex is not None:
+            sex_elig = getattr(args, "sex_eligibility", "all_adult")
+            if include_eng:
+                hits = cta_healthy_tissue_ms_hits(
+                    gene,
+                    mhc_class=args.mhc_class,
+                    mhc_species=mhc_species,
+                    patient_sex=patient_sex,
+                    sex_eligibility=sex_elig,
+                    include_engineered=True,
+                )
+            else:
+                hits = cta_healthy_tissue_ms_hits(
+                    gene,
+                    mhc_class=args.mhc_class,
+                    mhc_species=mhc_species,
+                    patient_sex=patient_sex,
+                    sex_eligibility=sex_elig,
+                )
+        elif include_eng:
             hits = cta_healthy_tissue_ms_hits(
                 gene,
                 mhc_class=args.mhc_class,
                 mhc_species=mhc_species,
-                patient_sex=args.sex,
-                sex_eligibility=getattr(args, "sex_eligibility", "all_adult"),
+                include_engineered=True,
             )
         else:
             hits = cta_healthy_tissue_ms_hits(
@@ -675,6 +716,7 @@ def handle(args: argparse.Namespace) -> None:
         hits = _apply_min_resolution(hits, args.min_resolution)
 
     ms_evidence_scope = getattr(args, "ms_evidence_scope", "all")
+    ms_condition_scope = getattr(args, "ms_condition_scope", "all")
     try:
         if ms_evidence_scope == "any_mhc" and args.allele:
             from .ms_attribution import attribute_ms_evidence
@@ -684,6 +726,7 @@ def handle(args: argparse.Namespace) -> None:
                 hits,
                 requested_alleles=args.allele,
                 evidence_scope="any_mhc",
+                condition_scope=ms_condition_scope,
                 evidence_loaded=True,
             )
         elif ms_evidence_scope == "requested_mhc":
@@ -696,10 +739,19 @@ def handle(args: argparse.Namespace) -> None:
                 hits,
                 requested_alleles=args.allele,
                 evidence_scope="requested_mhc",
+                condition_scope=ms_condition_scope,
                 evidence_loaded=True,
             )
         else:
             hits = _filter_by_allele(hits, args.allele)
+            if ms_condition_scope != "all" and not hits.empty:
+                from .ms_conditions import filter_ms_conditions
+
+                hits = filter_ms_conditions(
+                    hits,
+                    condition_scope=ms_condition_scope,
+                    exclude_unprofiled=True,
+                )
         hits = _filter_by_serotype(hits, args.serotype)
     except ValueError as e:
         print(f"Error: {e}", file=sys.stderr)
