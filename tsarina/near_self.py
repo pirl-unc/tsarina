@@ -90,6 +90,10 @@ class _CtaSafetyInfo(TypedDict):
     clinical_cleared_organs: tuple[str, ...]
     clinical_cleared_epitopes: frozenset[str]
     unsafe_near_self_1mm_pct: float | None
+    pediatric_caution: bool
+    pediatric_caution_niche: str
+    niche_caution: bool
+    niche_caution_compartment: str
 
 
 def _clean_float(value: object) -> float | None:
@@ -141,6 +145,10 @@ def _cta_safety_lookup(species_key: str) -> dict[str, _CtaSafetyInfo]:
             "unsafe_near_self_1mm_pct": _clean_float(
                 getattr(row, "unsafe_near_self_1mm_pct", None)
             ),
+            "pediatric_caution": bool(getattr(row, "pediatric_caution", False)),
+            "pediatric_caution_niche": _clean_str(getattr(row, "pediatric_caution_niche", "")),
+            "niche_caution": bool(getattr(row, "niche_caution", False)),
+            "niche_caution_compartment": _clean_str(getattr(row, "niche_caution_compartment", "")),
         }
         keys = {label}
         if "/" in label:
@@ -209,6 +217,14 @@ def _build_safety_note(
         epitope_list = ", ".join(sorted(cleared_epitopes))
         notes.append(f"clinical clearance scoped to {epitope_list} (unverified epitope)")
 
+    if info.get("niche_caution"):
+        comp = str(info.get("niche_caution_compartment") or "protected_niche")
+        notes.append(f"sensory/CNS niche caution ({comp})")
+
+    if info.get("pediatric_caution"):
+        niche = str(info.get("pediatric_caution_niche") or "pediatric_window")
+        notes.append(f"pediatric caution ({niche})")
+
     if near_self_pct is not None and near_self_pct >= HIGH_NEAR_SELF_1MM_PCT_THRESHOLD:
         notes.append(
             f"high 1-mm near-self overlap ({near_self_pct:.1f}% of exact-unique 9-mers "
@@ -226,15 +242,18 @@ def annotate_cta_safety_caveats(
     category_col: str | None = "category",
     species: str = "human",
 ) -> pd.DataFrame:
-    """Attach OncoRef 1.52+ gene/epitope CTA safety caveats onto a target table.
+    """Attach OncoRef 1.67+ gene/epitope CTA safety caveats onto a target table.
 
     Adds three columns without dropping rows:
 
     - ``cta_safety_note`` (str): concise caveat when ``nuclear_rna_caution`` is
       set, when clinical clearance is epitope-scoped on an unresolved locus and
       the row's peptide is not among the cleared epitopes (e.g., non-``SLLMWITQC``
-      ``CTAG2`` peptides), or when ``unsafe_near_self_1mm_pct >= 40%``. Empty
-      string otherwise.
+      ``CTAG2`` peptides), when OncoRef flags a protected sensory/CNS micro-niche
+      (``niche_caution``, e.g. ``DBX1`` brainstem pre-Bötzinger complex or inner-ear
+      hair-cell CTAs) or pediatric-window caution (``pediatric_caution``, e.g.
+      human ``AMELX``/``AMELY`` or canine ``LIN28A``/``IGF2BP1``), or when
+      ``unsafe_near_self_1mm_pct >= 40%``. Empty string otherwise.
     - ``clinical_cleared_epitope`` (bool): ``True`` when the peptide exactly
       matches an OncoRef clinically cleared epitope for that CTA (e.g.,
       ``CTAG2`` ``SLLMWITQC``, ``MAGEA4`` ``GVYDGREHTV``, ``PRAME`` ``SLLQHLIGL``).
@@ -248,7 +267,9 @@ def annotate_cta_safety_caveats(
         out["cta_safety_note"] = pd.Series(dtype="object")
         return out
 
-    species_key = str(species).strip().lower()
+    from .cta_selection import _resolve_antigens_species_name
+
+    species_key = _resolve_antigens_species_name(species)
     lookup = _cta_safety_lookup(species_key)
 
     notes: list[str] = []

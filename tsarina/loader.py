@@ -19,7 +19,6 @@ from functools import lru_cache
 from os.path import dirname, join
 
 import pandas as pd
-from oncoref.cta import cta_evidence as oncoref_cta_evidence
 
 from .cta_selection import selection_gene_table
 
@@ -80,6 +79,8 @@ def ms_evidence_provenance() -> dict:
 
 def _oncoref_cta_dataframe() -> pd.DataFrame:
     """Current decisions with optional historical HPA annotations by gene ID."""
+    from oncoref.cta import cta_evidence as oncoref_cta_evidence
+
     hpa = oncoref_cta_evidence().drop(columns="Symbol")
     frame = selection_gene_table().merge(
         hpa, on="Ensembl_Gene_ID", how="left", validate="one_to_one"

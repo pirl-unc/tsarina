@@ -12,20 +12,22 @@
 
 """CTA helpers.
 
-Default membership follows OncoRef's rebuilt :mod:`oncoref.target_selection`
-catalog via :mod:`tsarina.cta_selection`. Historical HPA-axis and
-low-expression helpers remain explicit compatibility views of ``oncoref.cta``.
+Default membership follows OncoRef's unified :mod:`oncoref.antigens` catalog
+via :mod:`tsarina.cta_selection`. Historical HPA-axis and low-expression
+helpers remain lazy compatibility aliases of ``oncoref.cta`` so modern code
+paths never eagerly import ``oncoref._legacy.cta``.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import TYPE_CHECKING
 
 import pandas as pd
 from hitlist.proteome import ENSEMBL_CODING_GENE_BIOTYPES as _hitlist_coding_gene_biotypes
-from oncoref import cta as _oncoref_cta
 
 from .cta_selection import (
+    resolve_antigen_symbol,
     selection_flag_gene_ids,
     selection_flag_gene_names,
     selection_gene_ids,
@@ -33,6 +35,71 @@ from .cta_selection import (
     selection_symbol_for_alias,
 )
 from .loader import cta_dataframe
+
+if TYPE_CHECKING:
+    from oncoref.cta import (
+        cta_clinical_target_gene_ids as CTA_clinical_target_gene_ids,
+    )
+    from oncoref.cta import (
+        cta_clinical_target_gene_names as CTA_clinical_target_gene_names,
+    )
+    from oncoref.cta import (
+        cta_never_expressed_gene_ids as CTA_never_expressed_gene_ids,
+    )
+    from oncoref.cta import (
+        cta_never_expressed_gene_names as CTA_never_expressed_gene_names,
+    )
+    from oncoref.cta import (
+        cta_placental_restricted_gene_ids as CTA_placental_restricted_gene_ids,
+    )
+    from oncoref.cta import (
+        cta_placental_restricted_gene_names as CTA_placental_restricted_gene_names,
+    )
+    from oncoref.cta import (
+        cta_relaxed_reproductive_gene_ids as CTA_relaxed_reproductive_gene_ids,
+    )
+    from oncoref.cta import (
+        cta_relaxed_reproductive_gene_names as CTA_relaxed_reproductive_gene_names,
+    )
+    from oncoref.cta import (
+        cta_testis_restricted_gene_ids as CTA_testis_restricted_gene_ids,
+    )
+    from oncoref.cta import (
+        cta_testis_restricted_gene_names as CTA_testis_restricted_gene_names,
+    )
+
+__all__ = [
+    "CODING_GENE_BIOTYPES",
+    "CTA_by_axes",
+    "CTA_by_tier",
+    "CTA_cancer_antigen_gene_ids",
+    "CTA_cancer_antigen_gene_names",
+    "CTA_clinical_target_gene_ids",
+    "CTA_clinical_target_gene_names",
+    "CTA_excluded_gene_ids",
+    "CTA_excluded_gene_names",
+    "CTA_filtered_gene_ids",
+    "CTA_filtered_gene_names",
+    "CTA_gene_ids",
+    "CTA_gene_names",
+    "CTA_never_expressed_gene_ids",
+    "CTA_never_expressed_gene_names",
+    "CTA_placental_restricted_gene_ids",
+    "CTA_placental_restricted_gene_names",
+    "CTA_relaxed_reproductive_gene_ids",
+    "CTA_relaxed_reproductive_gene_names",
+    "CTA_reproductive_antigen_gene_ids",
+    "CTA_reproductive_antigen_gene_names",
+    "CTA_target_candidate_gene_ids",
+    "CTA_target_candidate_gene_names",
+    "CTA_testis_restricted_gene_ids",
+    "CTA_testis_restricted_gene_names",
+    "CTA_unfiltered_gene_ids",
+    "CTA_unfiltered_gene_names",
+    "cta_symbol_for_alias",
+    "is_coding_gene",
+    "is_coding_transcript",
+]
 
 #: Ensembl biotypes whose genes tsarina treats as coding — the one definition of
 #: "a human protein a peptide could have come from", aliased from hitlist rather
@@ -70,13 +137,11 @@ def is_coding_transcript(transcript: object) -> bool:
 
 
 # Current membership is projected from upstream decisions. Explicit HPA helpers
-# remain direct aliases for historical reproducibility.
+# remain lazy compatibility aliases for historical reproducibility.
 CTA_gene_names = selection_gene_names
 CTA_gene_ids = selection_gene_ids
 CTA_filtered_gene_names = selection_gene_names
 CTA_filtered_gene_ids = selection_gene_ids
-CTA_never_expressed_gene_names = _oncoref_cta.cta_never_expressed_gene_names
-CTA_never_expressed_gene_ids = _oncoref_cta.cta_never_expressed_gene_ids
 
 
 def CTA_unfiltered_gene_names():
@@ -139,21 +204,40 @@ def CTA_target_candidate_gene_ids() -> set[str]:
     return selection_flag_gene_ids("selection_is_target_candidate")
 
 
-CTA_relaxed_reproductive_gene_names = _oncoref_cta.cta_relaxed_reproductive_gene_names
-CTA_relaxed_reproductive_gene_ids = _oncoref_cta.cta_relaxed_reproductive_gene_ids
-CTA_testis_restricted_gene_names = _oncoref_cta.cta_testis_restricted_gene_names
-CTA_testis_restricted_gene_ids = _oncoref_cta.cta_testis_restricted_gene_ids
-CTA_placental_restricted_gene_names = _oncoref_cta.cta_placental_restricted_gene_names
-CTA_placental_restricted_gene_ids = _oncoref_cta.cta_placental_restricted_gene_ids
-#: Historical clinical-target compatibility tier. It may overlap current CTA
-#: membership (for example CTAG2); subtract the current set when using a fallback.
-CTA_clinical_target_gene_names = _oncoref_cta.cta_clinical_target_gene_names
-CTA_clinical_target_gene_ids = _oncoref_cta.cta_clinical_target_gene_ids
+_LEGACY_ONCOREF_CTA_ALIASES: dict[str, str] = {
+    "CTA_never_expressed_gene_names": "cta_never_expressed_gene_names",
+    "CTA_never_expressed_gene_ids": "cta_never_expressed_gene_ids",
+    "CTA_relaxed_reproductive_gene_names": "cta_relaxed_reproductive_gene_names",
+    "CTA_relaxed_reproductive_gene_ids": "cta_relaxed_reproductive_gene_ids",
+    "CTA_testis_restricted_gene_names": "cta_testis_restricted_gene_names",
+    "CTA_testis_restricted_gene_ids": "cta_testis_restricted_gene_ids",
+    "CTA_placental_restricted_gene_names": "cta_placental_restricted_gene_names",
+    "CTA_placental_restricted_gene_ids": "cta_placental_restricted_gene_ids",
+    #: Historical clinical-target compatibility tier. It may overlap current CTA
+    #: membership (for example CTAG2); subtract the current set when using a fallback.
+    "CTA_clinical_target_gene_names": "cta_clinical_target_gene_names",
+    "CTA_clinical_target_gene_ids": "cta_clinical_target_gene_ids",
+}
+
+
+def __getattr__(name: str):
+    upstream_name = _LEGACY_ONCOREF_CTA_ALIASES.get(name)
+    if upstream_name is not None:
+        from oncoref import cta as _oncoref_cta
+
+        value = getattr(_oncoref_cta, upstream_name)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *_LEGACY_ONCOREF_CTA_ALIASES})
 
 
 def cta_symbol_for_alias(name):
-    """Resolve current identities first, then historical clinical aliases."""
-    return selection_symbol_for_alias(name) or _oncoref_cta.cta_symbol_for_alias(name)
+    """Resolve current identities first, then OncoRef curated antigen aliases."""
+    return selection_symbol_for_alias(name) or resolve_antigen_symbol(name)
 
 
 def _filter_values(values: str | Iterable[str] | None) -> set[str] | None:
