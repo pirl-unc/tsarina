@@ -147,6 +147,8 @@ def _prepare_observations_for_attribution(
                 "mhc_restriction_raw": _clean_key_str(row.get("mhc_restriction")),
                 "antigen_expression_mode": _clean_key_str(row.get("antigen_expression_mode")),
                 "arm_id": _clean_key_str(row.get("arm_id")),
+                "condition_id": _clean_key_str(row.get("condition_id")),
+                "supported_condition_ids": _clean_key_str(row.get("supported_condition_ids")),
                 "arm_condition_linkage": _clean_key_str(row.get("arm_condition_linkage")),
                 "intervention_type": _clean_key_str(row.get("intervention_type")),
                 "intervention_types": _clean_key_str(row.get("intervention_types")),
@@ -162,7 +164,8 @@ def _prepare_observations_for_attribution(
                 ),
                 "control_role": _clean_key_str(row.get("control_role")),
                 "condition_status": _clean_key_str(row.get("condition_status")),
-                "arm_profiled": _clean_key_str(row.get("arm_profiled")),
+                "profiled": _clean_key_str(row.get("profiled") or row.get("arm_profiled")),
+                "arm_profiled": _clean_key_str(row.get("arm_profiled") or row.get("profiled")),
                 "study_has_perturbed_arms": _as_bool(row.get("study_has_perturbed_arms")),
                 "is_engineered_antigen": _as_bool(row.get("is_engineered_antigen")),
                 "is_perturbed_arm": _as_bool(row.get("is_perturbed_arm")),
@@ -179,11 +182,14 @@ def _prepare_observations_for_attribution(
 
 _PROV_STR_COLS: tuple[str, ...] = (
     "arm_id",
+    "condition_id",
+    "supported_condition_ids",
     "arm_condition_linkage",
     "intervention_type",
     "intervention_types",
     "control_role",
     "condition_status",
+    "profiled",
     "arm_profiled",
 )
 _PROV_NULLABLE_BOOL_COLS: tuple[str, ...] = (
@@ -494,7 +500,9 @@ def _attach_condition_summary_columns(
             if "intervention_type" in work.columns
             else pd.Series("", index=work.index, dtype="string")
         )
-        work["_is_ambig"] = linkage_s.eq("multi_arm_ambiguous") | it_s.eq("unresolved")
+        work["_is_ambig"] = linkage_s.isin(
+            {"multi_arm_ambiguous", "statement_excluded"}
+        ) | it_s.isin({"mixed", "unresolved"})
         work["_pert_or_eng"] = work["_is_pert"] | work["_is_eng"]
         work["_it_tok"] = it_s
         work["_expr_tok"] = (
@@ -540,7 +548,9 @@ def _attach_condition_summary_columns(
             ).fillna(0)
             tot = pd.to_numeric(summary["n_ms_observations"], errors="coerce").fillna(0)
             summary["n_endogenous_observations"] = (tot - eng).clip(lower=0).astype(int)
-        if "n_unperturbed_control_observations" not in summary.columns:
+        if "is_unperturbed_control_arm" in work.columns or (
+            "n_unperturbed_control_observations" not in summary.columns
+        ):
             summary["n_unperturbed_control_observations"] = (
                 pd.to_numeric(merged["_n_unpert"], errors="coerce").fillna(0).astype(int)
             )

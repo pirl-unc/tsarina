@@ -898,3 +898,88 @@ def test_vaccine_report_surfaces_ms_condition_scope_and_rejections():
     assert summary == (
         "3 condition-rejected observation(s): exogenous_pulsed_antigen=2, unprofiled_arm=1"
     )
+
+
+def test_hitlist_2155_arm_linkage_schema_and_native_preservation():
+    """enrich_ms_conditions aligns with Hitlist 2.155.0 OBSERVATION_ARM_LINKAGE_COLUMNS (#1570/#1605)."""
+    obs = pd.DataFrame(
+        [
+            {
+                "peptide": "NATIVECTRL",
+                "mhc_restriction": "HLA-A*02:01",
+                "is_monoallelic": True,
+                "src_cancer": True,
+                "pmid": "111",
+                "arm_id": "arm_ctrl",
+                "condition_id": "arm_ctrl",
+                "supported_condition_ids": "arm_ctrl",
+                "arm_condition_linkage": "direct_sample_condition",
+                "intervention_type": "unperturbed_control",
+                "intervention_types": "",
+                "is_control_arm": True,
+                "control_role": "vehicle",
+                "condition_status": "resolved",
+                "profiled": "true",
+                "antigen_expression_mode": "endogenous",
+            },
+            {
+                "peptide": "SHAREDARM1",
+                "mhc_restriction": "HLA-A*02:01",
+                "is_monoallelic": True,
+                "src_cancer": True,
+                "pmid": "39475096",
+                "arm_id": "",
+                "condition_id": "",
+                "supported_condition_ids": "arm_ctrl;arm_ifng",
+                "arm_condition_linkage": "shared_multi_arm",
+                "intervention_type": "",
+                "intervention_types": "",
+                "is_control_arm": False,
+                "control_role": "",
+                "condition_status": "shared",
+                "profiled": "true",
+                "antigen_expression_mode": "endogenous",
+            },
+            {
+                "peptide": "SYNTHCTRL1",
+                "mhc_restriction": "HLA-A*02:01",
+                "is_monoallelic": True,
+                "src_cancer": True,
+                "pmid": "222",
+                "intervention_type": "unperturbed_control",
+                "is_control_arm": True,
+                "antigen_expression_mode": "endogenous",
+            },
+        ]
+    )
+    enriched = enrich_ms_conditions(obs)
+    required_hitlist_2155_cols = {
+        "arm_id",
+        "condition_id",
+        "supported_condition_ids",
+        "arm_condition_linkage",
+        "intervention_type",
+        "intervention_types",
+        "is_control_arm",
+        "control_role",
+        "condition_status",
+        "profiled",
+    }
+    assert required_hitlist_2155_cols <= set(enriched.columns)
+    assert enriched["arm_condition_linkage"].astype(str).str.strip().ne("").all()
+    assert enriched.loc[0, "arm_condition_linkage"] == "direct_sample_condition"
+    assert enriched.loc[1, "arm_condition_linkage"] == "shared_multi_arm"
+    assert enriched.loc[1, "supported_condition_ids"] == "arm_ctrl;arm_ifng"
+    assert enriched.loc[2, "arm_condition_linkage"] == "native"
+    assert enriched.loc[2, "intervention_type"] == "unperturbed_control"
+
+    attr = attribute_ms_evidence(
+        ["NATIVECTRL", "SHAREDARM1", "SYNTHCTRL1"],
+        obs,
+        requested_alleles=["HLA-A*02:01"],
+    )
+    summ = summarize_ms_attribution(attr).set_index("peptide")
+    assert int(summ.loc["NATIVECTRL", "n_unperturbed_control_observations"]) == 1
+    assert int(summ.loc["SYNTHCTRL1", "n_unperturbed_control_observations"]) == 1
+    assert int(summ.loc["SHAREDARM1", "n_unperturbed_control_observations"]) == 0
+    assert int(summ.loc["SHAREDARM1", "n_ms_observations"]) == 1
