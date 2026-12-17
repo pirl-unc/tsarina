@@ -839,17 +839,25 @@ def test_cli_parsers_and_handlers_wire_ms_condition_scope(tmp_path):
     assert captured[0].ms_condition_scope == "exclude_perturbed"
 
 
-def test_tiers_import_does_not_require_legacy_oncoref_cta(monkeypatch):
-    """Importing tsarina.tiers and running aggregate_gene_ms_safety never imports oncoref.cta."""
-    import importlib
+def test_tiers_import_does_not_require_legacy_oncoref_cta():
+    """Cold-importing tsarina.tiers never imports legacy oncoref.cta."""
+    import subprocess
     import sys
 
-    monkeypatch.setitem(sys.modules, "oncoref.cta", None)
-    monkeypatch.setitem(sys.modules, "oncoref._legacy.cta", None)
-    import tsarina.tiers as tiers_mod
-
-    reloaded = importlib.reload(tiers_mod)
-    assert reloaded.MS_RESTRICTION_VALUES[0] == "CANCER_ONLY"
+    code = (
+        "import sys, oncoref; "
+        "sys.modules['oncoref.cta'] = None; "
+        "sys.modules['oncoref._legacy.cta'] = None; "
+        "import tsarina.tiers as t; "
+        "assert t.MS_RESTRICTION_VALUES[0] == 'CANCER_ONLY'"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
 
 
 def test_status_surfaces_overlay_condition_policy():
