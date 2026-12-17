@@ -92,21 +92,35 @@ VALID_CONDITION_SCOPES: tuple[str, ...] = (
 )
 
 #: Provenance vocabulary describing how an observation was linked to a curated
-#: MS study arm.
+#: MS study arm (union of Tsarina registry-fallback labels and Hitlist 2.155.0+
+#: ``OBSERVATION_ARM_LINKAGE_COLUMNS`` native linkage values).
 ARM_CONDITION_LINKAGE_VALUES: tuple[str, ...] = (
     "native",
+    "direct_sample_condition",
+    "direct_label_match",
     "direct_arm",
     "single_arm_study",
     "single_arm_unlinked",
+    "homogeneous_multi_arm",
     "homogeneous_multi_arm_study",
+    "shared_multi_arm",
+    "statement_excluded",
     "multi_arm_ambiguous",
+    "unregistered_pmid",
     "unregistered_study",
     "missing_pmid",
 )
 
 #: Condition provenance columns attached by :func:`enrich_ms_conditions`.
+#: Includes all Hitlist 2.155.0+ ``OBSERVATION_ARM_LINKAGE_COLUMNS``
+#: (``arm_id``, ``condition_id``, ``supported_condition_ids``,
+#: ``arm_condition_linkage``, ``intervention_type``, ``intervention_types``,
+#: ``is_control_arm``, ``control_role``, ``condition_status``, ``profiled``)
+#: alongside Tsarina's derived condition flags.
 CONDITION_PROVENANCE_COLUMNS: tuple[str, ...] = (
     "arm_id",
+    "condition_id",
+    "supported_condition_ids",
     "arm_condition_linkage",
     "intervention_type",
     "intervention_types",
@@ -114,6 +128,7 @@ CONDITION_PROVENANCE_COLUMNS: tuple[str, ...] = (
     "is_control_arm",
     "control_role",
     "condition_status",
+    "profiled",
     "arm_profiled",
     "study_has_perturbed_arms",
     "antigen_expression_mode",
@@ -358,11 +373,14 @@ def _empty_enriched_frame(observations: pd.DataFrame) -> pd.DataFrame:
     out = observations.copy()
     str_cols = (
         "arm_id",
+        "condition_id",
+        "supported_condition_ids",
         "arm_condition_linkage",
         "intervention_type",
         "intervention_types",
         "control_role",
         "condition_status",
+        "profiled",
         "arm_profiled",
         "antigen_expression_mode",
     )
@@ -393,6 +411,10 @@ def _needs_registry_lookup(observations: pd.DataFrame) -> bool:
     pmids = observations["pmid"]
     if pmids.isna().all():
         return False
+    if "arm_condition_linkage" in observations.columns:
+        native_link = observations["arm_condition_linkage"].astype("string").fillna("").str.strip()
+        if native_link.ne("").all():
+            return False
     if "intervention_type" in observations.columns:
         native_it = observations["intervention_type"].astype("string").fillna("").str.strip()
         if native_it.ne("").all():
@@ -431,6 +453,8 @@ def enrich_ms_conditions(
     index = _load_arm_condition_index() if _needs_registry_lookup(observations) else None
 
     arm_ids: list[str] = []
+    condition_ids: list[str] = []
+    supported_condition_id_lists: list[str] = []
     linkages: list[str] = []
     int_types: list[str] = []
     int_type_lists: list[str] = []
@@ -448,6 +472,8 @@ def enrich_ms_conditions(
 
     for row in observations.to_dict(orient="records"):
         native_arm_id = _clean_str(row.get("arm_id") or row.get("condition_id"))
+        native_condition_id = _clean_str(row.get("condition_id") or row.get("arm_id"))
+        native_supported_conds = _clean_str(row.get("supported_condition_ids"))
         native_linkage = _clean_str(row.get("arm_condition_linkage")).lower()
         native_it = _clean_str(row.get("intervention_type")).lower()
         native_its = _clean_str(row.get("intervention_types")).lower()
@@ -461,6 +487,8 @@ def enrich_ms_conditions(
         obs_expr = _normalize_expression_mode(row.get("antigen_expression_mode"))
 
         arm_id = native_arm_id
+        condition_id = native_condition_id
+        supported_conds = native_supported_conds
         linkage = native_linkage
         it = native_it
         its = native_its
@@ -472,11 +500,13 @@ def enrich_ms_conditions(
         study_has_pert = bool(_normalize_optional_bool(row.get("study_has_perturbed_arms")))
         arm_expr = "unknown"
 
-        if native_it:
+        if native_it or native_linkage:
             if not linkage:
                 linkage = "native"
             if not its and it not in ("", "unperturbed_control", "unresolved", "mixed"):
                 its = it
+            if it in PERTURBED_INTERVENTION_TYPES:
+                study_has_pert = True
         else:
             pmid = _normalize_pmid(row.get("pmid"))
             if not pmid:
@@ -564,6 +594,8 @@ def enrich_ms_conditions(
             else:
                 linkage = linkage or "unregistered_study"
 
+        resolved_condition_id = condition_id or arm_id
+        resolved_supported_conds = supported_conds or resolved_condition_id
         resolved_expr = obs_expr if obs_expr != "unknown" else arm_expr
         is_eng = resolved_expr in ENGINEERED_ANTIGEN_EXPRESSION_MODES
         is_unprof = prof == "false"
@@ -573,6 +605,8 @@ def enrich_ms_conditions(
         )
 
         arm_ids.append(arm_id)
+        condition_ids.append(resolved_condition_id)
+        supported_condition_id_lists.append(resolved_supported_conds)
         linkages.append(linkage)
         int_types.append(it)
         int_type_lists.append(its)
@@ -590,6 +624,8 @@ def enrich_ms_conditions(
 
     out = observations.copy()
     out["arm_id"] = arm_ids
+    out["condition_id"] = condition_ids
+    out["supported_condition_ids"] = supported_condition_id_lists
     out["arm_condition_linkage"] = linkages
     out["intervention_type"] = int_types
     out["intervention_types"] = int_type_lists
@@ -597,6 +633,7 @@ def enrich_ms_conditions(
     out["is_control_arm"] = pd.Series(control_arms, index=out.index, dtype="boolean")
     out["control_role"] = control_roles
     out["condition_status"] = cond_statuses
+    out["profiled"] = profileds
     out["arm_profiled"] = profileds
     out["study_has_perturbed_arms"] = pd.Series(study_perturbed_flags, index=out.index, dtype=bool)
     out["antigen_expression_mode"] = expr_modes
