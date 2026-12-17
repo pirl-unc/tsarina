@@ -416,16 +416,12 @@ def _cta_flagged_gene_peptides(
 
 
 def _cta_flag_rationale(genes: Mapping[str, float | None]) -> dict[str, str]:
-    """Current decision reasons, with historical rationale only as a fallback."""
+    """Current decision reasons, with historical rationale only as a lazy fallback."""
     if not genes:
         return {}
-    from oncoref import cta as _oncoref_cta
-
-    df = _oncoref_cta.cta_df()
-    rows = df[df["Symbol"].isin(genes) & df["specificity_rationale"].notna()]
-    rationale = dict(zip(rows["Symbol"], rows["specificity_rationale"]))
     from .cta_selection import selection_gene_table
 
+    rationale: dict[str, str] = {}
     for row in selection_gene_table().to_dict(orient="records"):
         symbol = str(row["Symbol"])
         if symbol in genes:
@@ -439,6 +435,19 @@ def _cta_flag_rationale(genes: Mapping[str, float | None]) -> dict[str, str]:
             rationale[symbol] = f"current OncoRef category: {category}" + (
                 f" ({reasons})" if reasons else ""
             )
+
+    missing = set(genes) - set(rationale)
+    if missing:
+        try:
+            from oncoref import cta as _oncoref_cta
+
+            df = _oncoref_cta.cta_df()
+            rows = df[df["Symbol"].isin(missing) & df["specificity_rationale"].notna()]
+            for symbol, text in zip(rows["Symbol"], rows["specificity_rationale"]):
+                rationale.setdefault(str(symbol), str(text))
+        except (ImportError, AttributeError):
+            pass
+
     return {
         gene: rationale.get(gene)
         or "not in OncoRef's current CTA selection; no curated rationale available"

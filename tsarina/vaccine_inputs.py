@@ -113,7 +113,7 @@ def load_vaccine_inputs(
     active Ensembl release or repair scientific reference data silently.
     """
     import oncoref
-    from oncoref import cta, expression, proteoforms, target_selection
+    from oncoref import expression, proteoforms, target_selection
     from pyensembl import EnsemblRelease
 
     from .cta_selection import CTA_selection
@@ -127,9 +127,13 @@ def load_vaccine_inputs(
         selected = selection.loc[selection.category.eq("CTA")]
         ids = {gene for genes in selected.gene_ids for gene in genes}
         selection_meta = target_selection.metadata()
+        cta_reference = selection
     else:
+        from oncoref import cta
+
         ids = cta.cta_gene_ids() if definition == "strict" else cta.cta_extended_gene_ids()
         selection_meta = None
+        cta_reference = cta.cta_df() if definition == "strict" else cta.cta_extended_df()
     cohorts = DEFAULT_CANCER_COHORTS if cohorts is None else cohorts
     _validate_cohorts(cohorts)
     # The genome registry includes identical proteins omitted by the focused
@@ -179,9 +183,7 @@ def load_vaccine_inputs(
             )
     burden = oncoref.cancer_burden_df()
     tables = {
-        "cta_reference": selection
-        if selection is not None
-        else (cta.cta_df() if definition == "strict" else cta.cta_extended_df()),
+        "cta_reference": cta_reference,
         "proteoform_reference": proteoforms.proteoform_groups(scope="genome"),
         "burden_reference": burden,
         "expression_availability": expression.cancer_reference_expression_availability(),

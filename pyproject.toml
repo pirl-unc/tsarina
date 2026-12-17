@@ -41,15 +41,15 @@ dependencies = [
     # isobaric-I/L-aware find_mutant_ligands (2.73.1+).
     "hitlist>=2.73.1",
     "mhcgnomes>=3.20.0",
-    # Rebuilt cross-species target selection catalog (policy 2026-11-26.2 across
-    # evaluated human, mouse, and canine CTAs), host_context.for_host /
-    # allow_incomplete_scope / compartments / SEX_RESTRICTION_CODES, cached HPA
-    # cancer RNA/IHC prevalence with symbols, cross-species representative
-    # transcripts, tumor_activation_mode / tumor_support, clinical organ/epitope
-    # clearance, fast 1-mm near-self PeptideIndex, GLOBOCAN 2024 world burden,
-    # curated cancer fusions, Ensembl 115/98 host references, updated 1.66+
-    # CTA classifications, and datacache 2.x compatibility (1.67.9+).
-    "oncoref>=1.67.9",
+    # Unified cross-species oncoref.antigens catalog across human, mouse, and
+    # canine CTAs (origin codes, pediatric & sensory/CNS micro-niche cautions),
+    # host_context.for_host / allow_incomplete_scope / compartments /
+    # SEX_RESTRICTION_CODES, cached HPA cancer RNA/IHC prevalence with symbols,
+    # cross-species representative transcripts, tumor_activation_mode /
+    # tumor_support, clinical organ/epitope clearance, AA21 1-mm near-self
+    # PeptideIndex, GLOBOCAN 2024 world burden, curated cancer fusions,
+    # Ensembl 115/98 host references, and datacache 2.x compatibility (1.67.17+).
+    "oncoref>=1.67.17,<2.0.0",
     "pandas>=3,<4",
     "numpy>=2,<3",
     "tqdm",

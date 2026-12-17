@@ -1,10 +1,11 @@
 """Current OncoRef target-selection decisions projected to gene members.
 
-Human, mouse, and canine selection all read OncoRef's unified set-based target
-catalog (:mod:`oncoref.target_selection` / ``oncoref.<species>.target_selection()``,
-policy ``oncoref.target-selection.*``), which classifies every protein group as
-``CTA`` (with ``cta_tier``), ``Cancer Antigen only``, ``Reproductive Antigen
-only``, ``Other`` (with subtype), or ``Unsafe``.
+Human, mouse, and canine selection all read OncoRef's unified cross-species
+:mod:`oncoref.antigens` catalog (policy ``oncoref.target-selection.*``), which
+classifies every protein group as ``CTA`` (with ``cta_tier`` and
+``cta_origin_code``), ``Cancer Antigen only``, ``Reproductive Antigen only``,
+``Other`` (with subtype), or ``Unsafe``, and attaches pediatric and
+sensory/CNS micro-niche safety cautions.
 """
 
 from __future__ import annotations
@@ -14,18 +15,20 @@ from collections.abc import Iterable
 from functools import lru_cache
 
 import pandas as pd
+from oncoref import antigen_annotations as _oncoref_antigen_annotations
 from oncoref import antigen_sets, gene_identity_catalog, target_selection
+from oncoref import antigens as _oncoref_antigens
 from oncoref import host_context as _oncoref_host_context
 from oncoref.host_context import SEX_RESTRICTION_CODES, HostContext
 from oncoref.species import for_species as _oncoref_for_species
 
 _HUMAN_SPECIES_ALIASES = frozenset({"human", "homo_sapiens", "homo sapiens", "9606"})
 CTA_TIERS = target_selection.CTA_TIERS
+CTA_ORIGIN_CODES = _oncoref_antigens.CTA_ORIGIN_CODES
 
 _SEX_RESTRICTION_CODE_BY_LOWER: dict[str, str] = {
     code.lower(): code for code in SEX_RESTRICTION_CODES
 }
-_ECTOPIC_ACTIVATION_MODES: frozenset[str] = frozenset({"ectopic", "ectopic_and_lineage_retained"})
 
 
 def _parse_json_tuple(value) -> tuple[str, ...]:
@@ -96,13 +99,84 @@ def _row_evidence_flags(row) -> tuple[str, ...]:
         value = _clean_text(getattr(row, attr, None))
         if value and value not in {"not_extracted", "not_reviewed", "none", "unassessed"}:
             flags.append(f"{prefix}:{value}")
+    if bool(getattr(row, "pediatric_caution", False)):
+        ped_niche = _clean_text(getattr(row, "pediatric_caution_niche", None)) or "flagged"
+        flags.append(f"pediatric_caution:{ped_niche}")
+    if bool(getattr(row, "niche_caution", False)):
+        niche_comp = _clean_text(getattr(row, "niche_caution_compartment", None)) or "flagged"
+        flags.append(f"niche_caution:{niche_comp}")
     return tuple(flags)
+
+
+def _for_oncoref_species(species: str):
+    """Resolve species via OncoRef, accepting underscore Latin names (pirl-unc/oncoref#917)."""
+    token = str(species).strip()
+    try:
+        return _oncoref_for_species(token)
+    except ValueError:
+        if "_" in token:
+            return _oncoref_for_species(token.replace("_", " "))
+        raise
+
+
+def _resolve_antigens_species_name(species: str) -> str:
+    """Resolve species name for ``oncoref.antigens`` (handles ``canis_familiaris``)."""
+    key = str(species).strip().lower()
+    if key in _HUMAN_SPECIES_ALIASES:
+        return "human"
+    return str(_for_oncoref_species(key).species.name)
+
+
+def _attach_packaged_cautions(raw: pd.DataFrame, species_name: str) -> pd.DataFrame:
+    """Attach OncoRef pediatric and sensory/CNS micro-niche cautions without full host-exposure I/O."""
+    ped_df = _oncoref_antigens.pediatric_cautions(species=species_name)
+    ped_by_id = {str(r["entity_id"]): r for r in ped_df.to_dict("records")}
+    ped_by_lbl = {str(r["protein_group_label"]): r for r in ped_df.to_dict("records")}
+    niche_df = _oncoref_antigens.sensory_niche_cautions(species=species_name)
+    niche_by_id = {str(r["entity_id"]): r for r in niche_df.to_dict("records")}
+    niche_by_lbl = {str(r["protein_group_label"]): r for r in niche_df.to_dict("records")}
+
+    ped_flags: list[bool] = []
+    ped_niches: list[str] = []
+    ped_reasons: list[str] = []
+    niche_flags: list[bool] = []
+    niche_comps: list[str] = []
+    niche_reasons: list[str] = []
+    for eid, lbl in zip(raw["entity_id"].astype(str), raw["protein_group_label"].astype(str)):
+        ped_rec = ped_by_id.get(eid) or ped_by_lbl.get(lbl)
+        if ped_rec is not None:
+            ped_flags.append(True)
+            ped_niches.append(str(ped_rec["pediatric_niche"]))
+            ped_reasons.append(f"{ped_rec['age_window']}: {ped_rec['reason']}")
+        else:
+            ped_flags.append(False)
+            ped_niches.append("")
+            ped_reasons.append("")
+
+        niche_rec = niche_by_id.get(eid) or niche_by_lbl.get(lbl)
+        if niche_rec is not None:
+            niche_flags.append(True)
+            niche_comps.append(str(niche_rec["niche_compartment"]))
+            niche_reasons.append(f"{niche_rec['severity_tier']}: {niche_rec['reason']}")
+        else:
+            niche_flags.append(False)
+            niche_comps.append("")
+            niche_reasons.append("")
+
+    raw["pediatric_caution"] = ped_flags
+    raw["pediatric_caution_niche"] = ped_niches
+    raw["pediatric_caution_reason"] = ped_reasons
+    raw["niche_caution"] = niche_flags
+    raw["niche_caution_compartment"] = niche_comps
+    raw["niche_caution_reason"] = niche_reasons
+    return raw
 
 
 @lru_cache(maxsize=1)
 def _human_target_selection() -> pd.DataFrame:
-    """Normalized view of OncoRef's rebuilt human target_selection catalog."""
-    raw = target_selection.results().copy()
+    """Normalized view of OncoRef's human ``oncoref.antigens`` catalog."""
+    raw = _oncoref_antigens.table("all", species="human", include_annotations=False).copy()
+    _attach_packaged_cautions(raw, "human")
     meta = target_selection.metadata()
     identities_by_id = _gene_identity_index()
     reference_id = f"homo_sapiens:GRCh38:Ensembl:{antigen_sets.ENSEMBL_RELEASE}"
@@ -152,10 +226,11 @@ def _human_target_selection() -> pd.DataFrame:
 
 
 @lru_cache(maxsize=8)
-def _nonhuman_target_selection(species_key: str) -> pd.DataFrame:
-    """Normalized view of OncoRef's cross-species target_selection catalog."""
-    sp = _oncoref_for_species(species_key)
-    raw = sp.antigens.target_selection().copy()
+def _nonhuman_target_selection(species_name: str) -> pd.DataFrame:
+    """Normalized view of OncoRef's cross-species ``oncoref.antigens`` catalog."""
+    sp = _for_oncoref_species(species_name)
+    raw = _oncoref_antigens.table("all", species=sp.species.name, include_annotations=False).copy()
+    _attach_packaged_cautions(raw, sp.species.name)
     coverage = sp.antigens.target_selection_coverage()
     snapshot_id = str(sp.antigens.cta_snapshot().as_dict().get("snapshot_id", ""))
     default_ref_id = str(coverage.get("reference", {}).get("reference_id", ""))
@@ -190,7 +265,26 @@ def _nonhuman_target_selection(species_key: str) -> pd.DataFrame:
 
 def CTA_selection_coverage(*, species: str = "human") -> dict:
     """Return OncoRef's target-selection readiness, anatomy, and category counts."""
-    return dict(_oncoref_for_species(species).antigens.target_selection_coverage())
+    return dict(_for_oncoref_species(species).antigens.target_selection_coverage())
+
+
+def CTA_origin_summary(*, species: str = "human") -> pd.DataFrame:
+    """Return OncoRef's biological-origin summary across CTA/RA groups for ``species``."""
+    return _oncoref_antigens.origin_summary(species=_resolve_antigens_species_name(species)).copy()
+
+
+def CTA_pediatric_cautions(*, species: str = "human") -> pd.DataFrame:
+    """Return OncoRef's curated pediatric-window safety cautions for ``species``."""
+    return _oncoref_antigens.pediatric_cautions(
+        species=_resolve_antigens_species_name(species)
+    ).copy()
+
+
+def CTA_sensory_niche_cautions(*, species: str = "human") -> pd.DataFrame:
+    """Return OncoRef's curated sensory & CNS micro-niche safety cautions for ``species``."""
+    return _oncoref_antigens.sensory_niche_cautions(
+        species=_resolve_antigens_species_name(species)
+    ).copy()
 
 
 _SEX_ELIGIBILITY_MODES = ("all_adult", "sex_organ_only")
@@ -239,7 +333,9 @@ def _normalize_sex_codes(sex_code: str | Iterable[str]) -> tuple[str, ...]:
 
 def host_compartments(species: str = "human") -> tuple[str, ...]:
     """Return canonical OncoRef HostContext reproductive compartments for ``species``."""
-    return tuple(_oncoref_host_context.compartments(species=species))
+    return tuple(
+        _oncoref_host_context.compartments(species=_resolve_antigens_species_name(species))
+    )
 
 
 def build_host_context(
@@ -283,17 +379,17 @@ def build_host_context(
         protect_tissues=_flat(protect_tissues),
         absent_tissues=_flat(absent_tissues),
         allow_incomplete_scope=bool(allow_incomplete_scope),
-        species=species,
+        species=_resolve_antigens_species_name(species),
     )
 
 
 @lru_cache(maxsize=8)
-def _sex_restricted_table(species_key: str) -> pd.DataFrame:
-    if species_key in _HUMAN_SPECIES_ALIASES:
-        raw = _oncoref_for_species("human").antigens.sex_restricted_antigens().copy()
+def _sex_restricted_table(species_name: str) -> pd.DataFrame:
+    if species_name == "human":
+        raw = _for_oncoref_species("human").antigens.sex_restricted_antigens().copy()
         sel_full = _human_target_selection()
     else:
-        sp = _oncoref_for_species(species_key)
+        sp = _for_oncoref_species(species_name)
         cov = sp.antigens.target_selection_coverage()
         status = cov.get("selection_status")
         if status != "evaluated":
@@ -302,7 +398,7 @@ def _sex_restricted_table(species_key: str) -> pd.DataFrame:
                 f"{sp.species.name!r} (selection_status={status!r})."
             )
         raw = sp.antigens.sex_restricted_antigens().copy()
-        sel_full = _nonhuman_target_selection(species_key)
+        sel_full = _nonhuman_target_selection(sp.species.name)
 
     extra_cols = [
         c
@@ -353,8 +449,7 @@ def CTA_sex_restricted_antigens(
         Species name resolved via OncoRef (default ``"human"``; also ``"mouse"``, ``"dog"``).
     """
     elig = _normalize_sex_eligibility(eligibility)
-    species_key = str(species).strip().lower()
-    df = _sex_restricted_table(species_key)
+    df = _sex_restricted_table(_resolve_antigens_species_name(species))
     if not include_reproductive_only:
         df = df.loc[df["is_cta"].astype(bool)]
     if sex is not None:
@@ -435,14 +530,18 @@ def CTA_selection(
     sex_code: str | Iterable[str] | None = None,
     ectopic_only: bool = False,
     replicated_only: bool = False,
+    origin: str | None = None,
+    exclude_origin: str | None = None,
+    include_annotations: bool = False,
     host_context: HostContext | None = None,
     filter_host: bool = False,
 ):
     """Return detached current OncoRef selection decisions.
 
-    Uses OncoRef's unified cross-species :mod:`oncoref.target_selection` catalog
-    across human, mouse, and canine, enriched with normalized gene-ID tuples and
-    provenance receipts.
+    Uses OncoRef's unified cross-species :mod:`oncoref.antigens` catalog across
+    human, mouse, and canine, enriched with normalized gene-ID tuples,
+    pediatric/sensory-niche cautions, optional biological-origin annotations,
+    and provenance receipts.
 
     Parameters
     ----------
@@ -461,6 +560,21 @@ def CTA_selection(
     replicated_only
         When ``True``, keep only rows with multi-patient replicated tumor support
         (``tumor_support == "replicated"``), excluding ``single_sample`` targets.
+    origin
+        Optional OncoRef biological-origin filter (exact code such as ``"CTA-G"``
+        / ``"CTA-Dev+Pl"`` or component token such as ``"germline"``,
+        ``"embryo_fetal"``, ``"placenta"``, ``"sex_organ"``). Implicitly
+        attaches full ``oncoref.antigens.annotate_antigens`` columns.
+    exclude_origin
+        Optional OncoRef biological-origin exclusion with the same exact-code
+        and component-membership semantics as ``origin``. Implicitly attaches
+        full ``oncoref.antigens.annotate_antigens`` columns.
+    include_annotations
+        When ``True``, attach full :func:`oncoref.antigens.annotate_antigens`
+        columns (``cta_origin_code``, ``dominant_origin_class``,
+        ``reproductive_origin_classes``, ``qualifying_sex_tissues``,
+        ``top_normal_tissues_within_20pct``, ``top_sex_tissues_within_20pct``).
+        Pediatric and sensory/CNS micro-niche cautions are always attached.
     host_context
         Optional :class:`oncoref.host_context.HostContext` to evaluate via
         :func:`oncoref.host_context.assess`, attaching ``host_status``,
@@ -470,11 +584,11 @@ def CTA_selection(
         When ``True`` and ``host_context`` is supplied, keep only rows with
         ``pass_host == True``.
     """
-    key = str(species).strip().lower()
-    if key in _HUMAN_SPECIES_ALIASES:
+    resolved_species = _resolve_antigens_species_name(species)
+    if resolved_species == "human":
         frame = _human_target_selection()
     else:
-        frame = _nonhuman_target_selection(key)
+        frame = _nonhuman_target_selection(resolved_species)
 
     if category is not None:
         if isinstance(category, str):
@@ -487,22 +601,25 @@ def CTA_selection(
             frame = frame.loc[frame["sex_restriction_code"].isin(codes)]
         else:
             frame = frame.iloc[:0]
-    if ectopic_only:
-        if "tumor_activation_mode" in frame.columns:
-            frame = frame.loc[frame["tumor_activation_mode"].isin(_ECTOPIC_ACTIVATION_MODES)]
-        else:
-            frame = frame.iloc[:0]
-    if replicated_only:
-        if "tumor_support" in frame.columns:
-            frame = frame.loc[frame["tumor_support"].eq("replicated")]
-        else:
-            frame = frame.iloc[:0]
+    if ectopic_only or replicated_only:
+        frame = _oncoref_antigens.filter_tumor_activation(
+            frame,
+            ectopic_only=ectopic_only,
+            replicated_only=replicated_only,
+        )
+
+    need_annotations = include_annotations or origin is not None or exclude_origin is not None
+    if need_annotations:
+        frame = _oncoref_antigens.annotate_antigens(frame, species=resolved_species)
+    if origin is not None:
+        frame = frame.loc[_oncoref_antigen_annotations.match_origin_mask(frame, origin)]
+    if exclude_origin is not None:
+        frame = frame.loc[~_oncoref_antigen_annotations.match_origin_mask(frame, exclude_origin)]
 
     out = frame.copy().reset_index(drop=True)
     if host_context is not None:
         if not isinstance(host_context, HostContext):
             raise ValueError("host_context must be an oncoref.host_context.HostContext instance")
-        resolved_species = _oncoref_for_species(key).species.name
         if host_context.species != resolved_species:
             raise ValueError(
                 f"host_context.species={host_context.species!r} does not match "
@@ -592,6 +709,20 @@ def _selection_gene_table() -> pd.DataFrame:
                     "selection_exact_unique_9mers": decision.get("exact_unique_9mers"),
                     "selection_safe_2mm_9mers": decision.get("safe_2mm_9mers"),
                     "selection_unsafe_near_self_1mm_pct": decision.get("unsafe_near_self_1mm_pct"),
+                    "selection_pediatric_caution": bool(decision.get("pediatric_caution", False)),
+                    "selection_pediatric_caution_niche": _clean_text(
+                        decision.get("pediatric_caution_niche")
+                    ),
+                    "selection_pediatric_caution_reason": _clean_text(
+                        decision.get("pediatric_caution_reason")
+                    ),
+                    "selection_niche_caution": bool(decision.get("niche_caution", False)),
+                    "selection_niche_caution_compartment": _clean_text(
+                        decision.get("niche_caution_compartment")
+                    ),
+                    "selection_niche_caution_reason": _clean_text(
+                        decision.get("niche_caution_reason")
+                    ),
                 }
             )
     frame = pd.DataFrame(rows)
@@ -654,7 +785,7 @@ def selection_representative_transcripts(species: str = "human") -> dict[str, tu
     """
     key = str(species).strip().lower()
     if key not in _HUMAN_SPECIES_ALIASES:
-        key = _oncoref_for_species(key).species.name
+        key = _for_oncoref_species(key).species.name
     return _selection_representative_transcripts_for_species(key)
 
 
@@ -737,10 +868,47 @@ def _identity_aliases():
     }
 
 
+@lru_cache(maxsize=1)
+def _representative_symbol_by_entity_id() -> dict[str, str]:
+    identities = _gene_identity_index()
+    frame = _human_target_selection()
+    mapping: dict[str, str] = {}
+    for row in frame.itertuples(index=False):
+        eid = str(getattr(row, "entity_id", ""))
+        rep_gid = _clean_text(getattr(row, "representative_gene_id", None))
+        if not eid or not rep_gid:
+            continue
+        identity = identities.get(rep_gid)
+        if identity and identity.get("symbol"):
+            mapping[eid] = str(identity["symbol"])
+    return mapping
+
+
 def selection_symbol_for_alias(name):
     symbols, synonyms = _identity_aliases()
     token = str(name).strip().casefold()
     return symbols.get(token) or synonyms.get(token)
+
+
+def resolve_antigen_symbol(name: object, *, species: str = "human") -> str | None:
+    """Resolve a gene ID, symbol, or curated alias via :func:`oncoref.antigens.resolve`."""
+    if name is None:
+        return None
+    token = str(name).strip()
+    if not token:
+        return None
+    sp_name = _resolve_antigens_species_name(species)
+    groups = _oncoref_antigens.resolve(token, species=sp_name)
+    if len(groups) != 1:
+        return None
+    group = groups[0]
+    if sp_name == "human":
+        rep_sym = _representative_symbol_by_entity_id().get(group.id)
+        if rep_sym:
+            return rep_sym
+    if group.member_symbols:
+        return str(group.member_symbols[0])
+    return _clean_text(group.name)
 
 
 def selection_provenance(*, ensembl_release: int | None = None) -> dict:
