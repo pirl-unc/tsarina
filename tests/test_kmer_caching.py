@@ -15,8 +15,8 @@
 Tsarina owns:
 
 1. The tsarina-specific CTA / non-CTA gene-ID partition frozensets
-   (``_non_cta_gene_ids`` / ``_cta_gene_ids``) — memoized wrappers
-   around :func:`tsarina.partition.CTA_partition_gene_ids`.
+   (``non_cta_gene_ids_for_release`` / ``cta_gene_ids_for_release``) — memoized
+   wrappers around :func:`tsarina.partition.CTA_partition_gene_ids`.
 2. Candidate-driven CTA exclusivity filtering that streams non-CTA proteins
    against the much smaller CTA peptide set.
 3. Thin viral call-site glue in ``human_exclusive_viral_peptides`` /
@@ -42,8 +42,8 @@ class _FakePartition:
 
 @pytest.fixture(autouse=True)
 def _reset_partition_caches(monkeypatch):
-    peptides._non_cta_gene_ids.cache_clear()
-    peptides._cta_gene_ids.cache_clear()
+    peptides.non_cta_gene_ids_for_release.cache_clear()
+    peptides.cta_gene_ids_for_release.cache_clear()
     monkeypatch.setattr("tsarina.partition.CTA_partition_gene_ids", lambda r: _FakePartition())
     yield
 
@@ -52,13 +52,13 @@ def _reset_partition_caches(monkeypatch):
 
 
 def test_non_cta_gene_ids_returns_frozenset_of_non_cta_partition():
-    result = peptides._non_cta_gene_ids(112)
+    result = peptides.non_cta_gene_ids_for_release(112)
     assert isinstance(result, frozenset)
     assert result == frozenset({"ENSG_B", "ENSG_C"})
 
 
 def test_cta_gene_ids_returns_frozenset_of_cta_partition():
-    result = peptides._cta_gene_ids(112)
+    result = peptides.cta_gene_ids_for_release(112)
     assert isinstance(result, frozenset)
     assert result == frozenset({"ENSG_A"})
 
@@ -66,17 +66,17 @@ def test_cta_gene_ids_returns_frozenset_of_cta_partition():
 def test_gene_id_wrappers_memoize_per_release():
     """Same release returns the same frozenset instance — avoids
     rebuilding the partition frozenset on every call."""
-    assert peptides._non_cta_gene_ids(112) is peptides._non_cta_gene_ids(112)
-    assert peptides._cta_gene_ids(112) is peptides._cta_gene_ids(112)
+    assert peptides.non_cta_gene_ids_for_release(112) is peptides.non_cta_gene_ids_for_release(112)
+    assert peptides.cta_gene_ids_for_release(112) is peptides.cta_gene_ids_for_release(112)
 
 
 def test_gene_id_wrappers_separate_entries_per_release():
     """Different release → recompute (separate cache key)."""
-    r1 = peptides._non_cta_gene_ids(112)
-    r2 = peptides._non_cta_gene_ids(113)
+    r1 = peptides.non_cta_gene_ids_for_release(112)
+    r2 = peptides.non_cta_gene_ids_for_release(113)
     # Both frozensets should exist and match the stub (same content, but
     # distinct cache entries keyed on release).
-    info = peptides._non_cta_gene_ids.cache_info()
+    info = peptides.non_cta_gene_ids_for_release.cache_info()
     assert info.misses == 2
     assert r1 == r2  # stub ignores release; values are equal
 
@@ -308,7 +308,7 @@ def test_cancer_specific_viral_peptides_reuses_non_cta_frozenset(monkeypatch):
     viral.cancer_specific_viral_peptides(virus="test", lengths=(9,), ensembl_release=112)
 
     assert len(received_gene_ids) == 1
-    assert received_gene_ids[0] is peptides._non_cta_gene_ids(112)
+    assert received_gene_ids[0] is peptides.non_cta_gene_ids_for_release(112)
 
 
 def test_reference_overlapping_peptides_fast_sqlite_fasta_path(tmp_path, monkeypatch):
@@ -345,7 +345,7 @@ def test_reference_overlapping_peptides_fast_sqlite_fasta_path(tmp_path, monkeyp
     monkeypatch.setattr("pyensembl.EnsemblRelease", lambda *a, **kw: fake_ensembl)
 
     candidates = {"AAAABBBB", "DDDDEEEE", "GGGGHHHH", "ZZZZYYYY"}
-    found = peptides._reference_overlapping_peptides(
+    found = peptides.reference_overlapping_peptides(
         candidates,
         lengths=(8,),
         species="human",
@@ -363,7 +363,7 @@ def test_reference_overlapping_peptides_fast_sqlite_fasta_path(tmp_path, monkeyp
         return real_import(name, *args, **kwargs)
 
     monkeypatch.setattr("importlib.import_module", _no_ac)
-    found_fallback = peptides._reference_overlapping_peptides(
+    found_fallback = peptides.reference_overlapping_peptides(
         candidates,
         lengths=(8,),
         species="human",

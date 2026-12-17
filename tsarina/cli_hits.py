@@ -761,10 +761,10 @@ def handle(args: argparse.Namespace) -> None:
         hits = hits[hits["is_monoallelic"]].copy()
 
     if getattr(args, "exclude_predicted_restriction", False) and not hits.empty:
-        from .spanning import _is_predicted_restriction_row
+        from .mhc import is_predicted_restriction_row
 
         keep_mask = [
-            not _is_predicted_restriction_row(row) for row in hits.to_dict(orient="records")
+            not is_predicted_restriction_row(row) for row in hits.to_dict(orient="records")
         ]
         hits = hits.loc[keep_mask].copy()
 
@@ -935,10 +935,10 @@ def _attach_pmhc_restriction_provenance(out: pd.DataFrame, hits: pd.DataFrame) -
     if not has_provenance_cols:
         return out
 
-    from .spanning import (
-        _is_predicted_restriction_row,
-        _row_restriction_evidence,
-        _row_restriction_evidence_code,
+    from .mhc import (
+        is_predicted_restriction_row,
+        restriction_evidence_code,
+        restriction_evidence_source,
     )
 
     ev_by_key: dict[tuple[str, str], set[str]] = {}
@@ -952,12 +952,12 @@ def _attach_pmhc_restriction_provenance(out: pd.DataFrame, hits: pd.DataFrame) -
         if not pep:
             continue
         key = (pep, mhc)
-        ev = _row_restriction_evidence(row)
+        ev = restriction_evidence_source(row)
         if ev:
             ev_by_key.setdefault(key, set()).add(ev)
-        if _is_predicted_restriction_row(row):
+        if is_predicted_restriction_row(row):
             pred_count_by_key[key] = pred_count_by_key.get(key, 0) + 1
-        code = _row_restriction_evidence_code(row)
+        code = restriction_evidence_code(row)
         if code:
             any_codes = True
             code_by_key.setdefault(key, set()).add(code)

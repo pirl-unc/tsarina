@@ -23,10 +23,13 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .cli_common import add_iedb_cedar_args, add_predictor_arg
-from .cli_common import flatten_multi as _flatten_multi
-from .cli_common import parse_lengths as _parse_lengths
-from .cli_common import split_csv as _split_csv
+from .cli_common import (
+    add_iedb_cedar_args,
+    add_predictor_arg,
+    flatten_multi,
+    parse_lengths,
+    split_csv,
+)
 
 
 def _parse_cta(raw: list[str]) -> dict[str, float]:
@@ -39,7 +42,7 @@ def _parse_cta(raw: list[str]) -> dict[str, float]:
     measured expression given, include it regardless of --min-cta-tpm"
     rather than as zero expression."""
     out: dict[str, float] = {}
-    for pair in _flatten_multi(raw):
+    for pair in flatten_multi(raw):
         gene, sep, tpm_s = pair.partition("=")
         if not sep:
             out[gene.strip()] = float("nan")
@@ -75,7 +78,7 @@ def _resolve_format(explicit: str | None, output: str | None) -> str:
 def _parse_fusion_specs(raw: list[str]) -> list[dict[str, object]]:
     """Parse inline ``--fusion`` specs of form ``LABEL:NTERM|CTERM`` or ``NTERM|CTERM``."""
     records: list[dict[str, object]] = []
-    for token in _flatten_multi(raw):
+    for token in flatten_multi(raw):
         if "|" not in token:
             raise argparse.ArgumentTypeError(
                 f"--fusion entry '{token}' must contain '|' separating N-terminal and C-terminal "
@@ -142,7 +145,7 @@ def _parse_hla(raw: list[str]) -> list[str]:
     from .mhc import parse_mhc
 
     out: list[str] = []
-    for token in _flatten_multi(raw):
+    for token in flatten_multi(raw):
         parsed = parse_mhc(token, expect="allele")
         if parsed is None:
             raise argparse.ArgumentTypeError(f"--hla entry '{token}' is not a recognized allele")
@@ -189,13 +192,13 @@ def build_parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
     )
     inputs.add_argument(
         "--mutations",
-        type=_split_csv,
+        type=split_csv,
         default=[],
         help="Comma-separated hotspot labels (e.g. 'KRAS G12D,TP53 R175H').",
     )
     inputs.add_argument(
         "--viruses",
-        type=_split_csv,
+        type=split_csv,
         default=[],
         help="Comma-separated virus keys (e.g. hpv16,ebv).",
     )
@@ -218,7 +221,7 @@ def build_parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
     )
     inputs.add_argument(
         "--lengths",
-        type=_parse_lengths,
+        type=parse_lengths,
         default=(8, 9, 10, 11),
         help="Peptide lengths (default 8,9,10,11).",
     )
@@ -330,7 +333,7 @@ def build_parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
     )
     safety.add_argument(
         "--min-restriction-confidence",
-        type=_split_csv,
+        type=split_csv,
         default=["ANY"],
         help=(
             "Allowed CTA restriction_confidence bins, comma-separated. "
@@ -538,11 +541,11 @@ def handle(args: argparse.Namespace) -> None:
     ):
         extra_kwargs["pregnant"] = bool(getattr(args, "pregnant", False))
         extra_kwargs["lactating"] = bool(getattr(args, "lactating", False))
-        extra_kwargs["protect_tissues"] = _flatten_multi(getattr(args, "protect_tissues", []) or [])
-        extra_kwargs["accept_loss_tissues"] = _flatten_multi(
+        extra_kwargs["protect_tissues"] = flatten_multi(getattr(args, "protect_tissues", []) or [])
+        extra_kwargs["accept_loss_tissues"] = flatten_multi(
             getattr(args, "accept_loss_tissues", []) or []
         )
-        extra_kwargs["absent_tissues"] = _flatten_multi(getattr(args, "absent_tissues", []) or [])
+        extra_kwargs["absent_tissues"] = flatten_multi(getattr(args, "absent_tissues", []) or [])
         extra_kwargs["allow_incomplete_scope"] = bool(
             getattr(args, "allow_incomplete_scope", False)
         )

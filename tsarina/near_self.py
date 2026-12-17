@@ -267,9 +267,9 @@ def annotate_cta_safety_caveats(
         out["cta_safety_note"] = pd.Series(dtype="object")
         return out
 
-    from .cta_selection import _resolve_antigens_species_name
+    from .cta_selection import resolve_antigen_species
 
-    species_key = _resolve_antigens_species_name(species)
+    species_key = resolve_antigen_species(species)
     lookup = _cta_safety_lookup(species_key)
 
     notes: list[str] = []

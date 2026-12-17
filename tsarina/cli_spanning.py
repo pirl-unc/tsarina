@@ -23,9 +23,7 @@ import sys
 from pathlib import Path
 from typing import SupportsFloat, SupportsIndex
 
-from .cli_common import add_iedb_cedar_args, add_predictor_arg
-from .cli_common import parse_lengths as _parse_lengths
-from .cli_common import split_csv as _split_csv
+from .cli_common import add_iedb_cedar_args, add_predictor_arg, parse_lengths, split_csv
 
 _SUPPORTED_FORMATS = ("table", "wide", "long")
 _SUPPORTED_PANELS = (
@@ -91,7 +89,7 @@ def _configure_parser(p: argparse.ArgumentParser) -> argparse.ArgumentParser:
     )
     cta_group.add_argument(
         "--ctas",
-        type=_split_csv,
+        type=split_csv,
         default=None,
         help=(
             "Explicit gene symbols, comma-separated (e.g. "
@@ -100,7 +98,7 @@ def _configure_parser(p: argparse.ArgumentParser) -> argparse.ArgumentParser:
     )
     cta_group.add_argument(
         "--min-restriction-confidence",
-        type=_split_csv,
+        type=split_csv,
         default=["ANY"],
         help=(
             "Allowed restriction_confidence bins, comma-separated. "
@@ -109,7 +107,7 @@ def _configure_parser(p: argparse.ArgumentParser) -> argparse.ArgumentParser:
     )
     cta_group.add_argument(
         "--restriction-levels",
-        type=_split_csv,
+        type=split_csv,
         default=None,
         help=(
             "Restriction levels to keep, comma-separated, e.g. 'TESTIS,PLACENTAL'. "
@@ -118,8 +116,8 @@ def _configure_parser(p: argparse.ArgumentParser) -> argparse.ArgumentParser:
     )
     cta_group.add_argument(
         "--selection-allowlist",
-        type=_split_csv,
-        default=_split_csv(_DEFAULT_SELECTION_ALLOWLIST),
+        type=split_csv,
+        default=split_csv(_DEFAULT_SELECTION_ALLOWLIST),
         help=(
             "CTA names allowed through automatic safety/confidence gates "
             f"(default '{_DEFAULT_SELECTION_ALLOWLIST}'). Aliases such as NY-ESO-1 "
@@ -168,7 +166,7 @@ def _configure_parser(p: argparse.ArgumentParser) -> argparse.ArgumentParser:
         "--alleles",
         "--hla",
         dest="alleles",
-        type=_split_csv,
+        type=split_csv,
         default=None,
         help="Explicit allele list (e.g. 'HLA-A*02:01,HLA-A*24:02'). Overrides --panel.",
     )
@@ -180,7 +178,7 @@ def _configure_parser(p: argparse.ArgumentParser) -> argparse.ArgumentParser:
     )
     hla_group.add_argument(
         "--lengths",
-        type=_parse_lengths,
+        type=parse_lengths,
         default=_DEFAULT_LENGTHS,
         help="Peptide lengths to enumerate (default 8,9,10,11).",
     )

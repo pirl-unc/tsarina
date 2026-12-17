@@ -50,6 +50,16 @@ from typing import Any, NotRequired, SupportsFloat, SupportsIndex, TextIO, Typed
 
 import pandas as pd
 
+from .mhc import (
+    exact_hla_alleles,
+    has_usable_sample_allele_set,
+    is_predicted_restriction_row,
+    is_truthy,
+    resolve_alleles,
+    restriction_evidence_source,
+)
+from .tiers import VITAL_TISSUE_MS_NAMES
+
 
 class _CtaGroup(TypedDict):
     cta: str
@@ -106,171 +116,6 @@ _DEFAULT_UNRESTRICTED_MS_MAX_PERCENTILE = 0.5
 _DEFAULT_UNRESTRICTED_MS_MAX_AFFINITY_PERCENTILE = 1.0
 _DEFAULT_PREDICTED_ONLY_MAX_PERCENTILE = 0.1
 _DEFAULT_PEPTIDES_PER_CELL = 3
-
-#: ``mhc_allele_provenance`` values whose ``mhc_allele_set`` carries a
-#: sample-narrowed candidate set (donor's typed alleles, possibly
-#: per-peptide attributed via paper supplements).  Both shapes feed the
-#: same downstream "sample_allele_ms" evidence path.
-#:
-#: - ``sample_allele_match``: bag = donor's typed alleles from IEDB
-#:   ``Host | MHC Types Present``.
-#: - ``peptide_attribution``: bag = donor's typed alleles narrowed via
-#:   per-peptide attribution from a paper supplement (hitlist#45,
-#:   e.g. Sarkizova 2020 patient tumor cohort).  Strictly more specific
-#:   than ``sample_allele_match`` — same shape, narrower set.
-#:
-#: hitlist's ``MHC_ALLELE_PROVENANCE_VALUES`` is the authoritative vocabulary
-#: (hitlist#419); the values it carries that are absent here are deliberately
-#: not sample-narrowed — ``exact`` needs no candidate bag, and
-#: ``pmid_class_pool`` / ``pmid_locus_pool`` / ``pmid_serotype_pool`` and
-#: ``unmatched`` do not identify a donor. Locus/serotype matches and
-#: ``haplotype_roster`` carry sample candidate sets, not observed restrictions.
-#: ``tests/test_hitlist_vocabularies.py`` fails if that partition drifts, so a
-#: new upstream provenance cannot be silently misclassified here.
-#: See pirl-unc/tsarina#62.
-_SAMPLE_NARROWED_PROVENANCES: frozenset[str] = frozenset(
-    {
-        "sample_allele_match",
-        "peptide_attribution",
-        "peptide_locus_match",
-        "sample_locus_match",
-        "peptide_serotype_match",
-        "sample_serotype_match",
-        "haplotype_roster",
-        "curated_sample_typing",
-        "reference_cell_line_genotype",
-        "reference_strain_genotype",
-    }
-)
-
-#: ``mhc_allele_set_completeness`` values (hitlist>=2.71, #1053/#1055/#37) that
-#: denote multi-donor cohort pools or over-diploid typing dumps rather than an
-#: individual sample's genotype. Includes the pre-2.71 alias
-#: ``study_pool_over_diploid`` for legacy Parquet files.
-_NON_SAMPLE_GENOTYPE_COMPLETENESS: frozenset[str] = frozenset(
-    {
-        "pooled_or_over_diploid",
-        "study_pool_over_diploid",
-        "untyped",
-    }
-)
-
-#: Completeness values unsuitable for best-of-haplotype deconvolution in
-#: ``spanning_pmhc_set``: cohort pools do not identify a donor, and
-#: ``partial_subset`` samples (e.g. A2+-screened donors under pan-class IP) omit
-#: co-expressed donor alleles that could actually have presented the peptide.
-_INCOMPLETE_DECONVOLUTION_COMPLETENESS: frozenset[str] = (
-    _NON_SAMPLE_GENOTYPE_COMPLETENESS | frozenset({"partial_subset"})
-)
-
-
-def _row_get(row: object, col: str, default: object = "") -> object:
-    get_fn = getattr(row, "get", None)
-    if callable(get_fn):
-        return get_fn(col, default)
-    return default
-
-
-def _row_get_or_attr(row: object, col: str, default: object = "") -> object:
-    get_fn = getattr(row, "get", None)
-    if callable(get_fn):
-        return get_fn(col, default)
-    return getattr(row, col, default)
-
-
-def _row_allele_set_completeness(row: object) -> str:
-    """Return normalized ``mhc_allele_set_completeness`` (or legacy ``mhc_bag_completeness``)."""
-    for col in ("mhc_allele_set_completeness", "mhc_bag_completeness"):
-        raw = _row_get_or_attr(row, col, "")
-        if raw is None or (not isinstance(raw, str) and bool(pd.isna(raw))):
-            continue
-        text = str(raw).strip().lower()
-        if text and text != "nan":
-            return text
-    return ""
-
-
-def _has_usable_sample_allele_set(row: object, *, allow_partial_subset: bool = False) -> bool:
-    """Whether *row*'s ``mhc_allele_set`` represents a usable single-sample genotype.
-
-    Checks both ``mhc_allele_provenance`` (must be sample-narrowed rather than a
-    study pool) and ``mhc_allele_set_completeness`` (hitlist>=2.71):
-    ``pooled_or_over_diploid`` cohort pools are always excluded; ``partial_subset``
-    is excluded for best-of-haplotype deconvolution unless *allow_partial_subset*
-    is True (used by affinity-threshold support without a best-of-haplotype gate).
-    Missing/blank completeness values stay allowed for legacy or synthetic rows.
-    """
-    provenance = str(_row_get(row, "mhc_allele_provenance", "")).strip()
-    if provenance not in _SAMPLE_NARROWED_PROVENANCES:
-        return False
-    completeness = _row_allele_set_completeness(row)
-    if not completeness:
-        return True
-    blocked = (
-        _NON_SAMPLE_GENOTYPE_COMPLETENESS
-        if allow_partial_subset
-        else _INCOMPLETE_DECONVOLUTION_COMPLETENESS
-    )
-    return completeness not in blocked
-
-
-def _row_restriction_evidence_code(row: object) -> str:
-    """Return stripped ``mhc_restriction_evidence_code`` (hitlist#1064) when present."""
-    for col in ("mhc_restriction_evidence_code", "restriction_evidence_code"):
-        raw = _row_get_or_attr(row, col, "")
-        if raw is None or (not isinstance(raw, str) and bool(pd.isna(raw))):
-            continue
-        text = str(raw).strip()
-        if text and text.lower() != "nan":
-            return text
-    return ""
-
-
-def _row_restriction_evidence(row: object) -> str:
-    """Return normalized ``restriction_evidence`` (``monoallelic``/``experimental``/``predicted``/``unknown``).
-
-    Honors curated ``is_monoallelic=True`` first, then Hitlist's
-    ``restriction_evidence`` column, and falls back to ``is_predicted_restriction``
-    and IEDB's ``mhc_restriction_evidence_code`` (hitlist#1064) so upstream
-    statistically-inferred restrictions are consistently recognized.
-    """
-    is_mono = _is_truthy(_row_get(row, "is_monoallelic", False))
-    if is_mono:
-        return "monoallelic"
-
-    raw = _row_get(row, "restriction_evidence", "")
-    ev = ""
-    if raw is not None and (isinstance(raw, str) or not bool(pd.isna(raw))):
-        text = str(raw).strip().lower()
-        if text and text != "nan":
-            ev = text
-    if ev in {"monoallelic", "experimental", "predicted"}:
-        return ev
-
-    if _is_truthy(_row_get(row, "is_predicted_restriction", False)):
-        return "predicted"
-
-    code = _row_restriction_evidence_code(row).lower()
-    if code:
-        if code.startswith("statistically inferred") or "prediction" in code:
-            return "predicted"
-        if code == "single allele present":
-            return "monoallelic"
-
-    return ev
-
-
-def _is_predicted_restriction_row(row: object) -> bool:
-    """Whether *row*'s named ``mhc_restriction`` came from upstream computational prediction.
-
-    Curated monoallelic observations (``is_monoallelic=True``) always take
-    precedence and return ``False``.
-    """
-    if _is_truthy(_row_get(row, "is_monoallelic", False)):
-        return False
-    if _is_truthy(_row_get(row, "is_predicted_restriction", False)):
-        return True
-    return _row_restriction_evidence(row) == "predicted"
 
 
 def _compact_cta_name(value: object) -> str:
@@ -418,7 +263,6 @@ _VITAL_TISSUE_RNA_COLUMNS: tuple[str, ...] = (
 )
 # Vital-organ MS tissue vocabulary now lives in tiers.py (public, shared with
 # downstream consumers); keep the private alias for internal use here.
-from .tiers import VITAL_TISSUE_MS_NAMES as _VITAL_TISSUE_MS_NAMES  # noqa: E402
 
 _MS_SOURCE_FLAG_DEFAULTS: dict[str, bool] = {
     "src_cancer": False,
@@ -742,7 +586,7 @@ def spanning_pmhc_set(
 
     _report_progress(on_progress, f"tsarina v{__version__}")
 
-    allele_list = _resolve_alleles(alleles, panel)
+    allele_list = resolve_alleles(alleles, panel)
     frequency_audit = _frequency_audit_for_alleles(allele_list)
     allele_frequencies = _frequencies_from_audit(frequency_audit, allele_list)
     allele_frequency_sources = _frequency_sources_from_audit(frequency_audit, allele_list)
@@ -1493,7 +1337,7 @@ def _select_cta_batch(
         if "peptide" in hits.columns:
             hits = hits[hits["peptide"].isin(unique_peptides)].reset_index(drop=True)
 
-    score_alleles = _score_alleles_for_panel(allele_list, hits)
+    score_alleles = score_alleles_for_panel(allele_list, hits)
     n_predictions = len(unique_peptides) * len(score_alleles)
     _report_progress(
         on_progress,
@@ -1516,14 +1360,14 @@ def _select_cta_batch(
 
     _report_progress(on_progress, f"Scored {n_predictions} predictions in {scoring_elapsed:.1f}s.")
 
-    evidence_stats = _build_evidence_stats(hits, allele_list, _score_lookup(scores))
+    evidence_stats = build_ms_evidence_stats(hits, allele_list, index_presentation_scores(scores))
     tier_counts = _evidence_tier_counts(evidence_stats)
     _report_progress(
         on_progress,
         "Built MS evidence tiers: "
         + ", ".join(f"{tier}={tier_counts.get(tier, 0)}" for tier in _EVIDENCE_TIER_RANKS),
     )
-    candidates = _candidate_rows(
+    candidates = build_panel_candidates(
         scores=scores,
         pep_df=pep_df,
         allele_list=allele_list,
@@ -1533,22 +1377,6 @@ def _select_cta_batch(
         unrestricted_ms_max_affinity_percentile=unrestricted_ms_max_affinity_percentile,
     )
     return _top_per_cell(candidates, peptides_per_cell=peptides_per_cell)
-
-
-def _resolve_alleles(
-    alleles: Iterable[str] | None,
-    panel: str | None,
-) -> list[str]:
-    if alleles is not None:
-        out = [a for a in alleles if a]
-        if not out:
-            raise ValueError("alleles is empty")
-        return out
-    if panel is None:
-        raise ValueError("Specify either alleles or panel")
-    from .alleles import get_panel
-
-    return list(get_panel(panel))
 
 
 def _weighted_allele_frequencies(allele_list: list[str]) -> dict[str, float]:
@@ -2082,10 +1910,10 @@ def _live_vital_healthy_ms_labels(pep_df: pd.DataFrame, hits: pd.DataFrame) -> s
     classified_hits = _hits_with_ms_source_defaults(hits)
     veto: set[str] = set()
     for row in classified_hits.to_dict(orient="records"):
-        if not _is_truthy(row.get("src_healthy_tissue", False)):
+        if not is_truthy(row.get("src_healthy_tissue", False)):
             continue
         source_tissue = str(row.get("source_tissue", "")).strip().lower()
-        if source_tissue not in _VITAL_TISSUE_MS_NAMES:
+        if source_tissue not in VITAL_TISSUE_MS_NAMES:
             continue
         targets = peptide_targets.get(row.get("peptide"), [])
         if len(targets) == 1:
@@ -2181,17 +2009,7 @@ def _filter_peptides_by_live_ms_safety(
     return pep_df[pep_df["gene_name"].isin(keep)].reset_index(drop=True)
 
 
-def _exact_hla_alleles(value: object) -> set[str]:
-    from .mhc import split_mhc_restrictions
-
-    return {
-        allele
-        for allele in split_mhc_restrictions(value)
-        if allele.startswith("HLA-") and "*" in allele
-    }
-
-
-def _score_alleles_for_panel(allele_list: list[str], hits: pd.DataFrame) -> list[str]:
+def score_alleles_for_panel(allele_list: list[str], hits: pd.DataFrame) -> list[str]:
     """Return panel alleles plus alleles needed for deconvolution checks."""
     out = list(dict.fromkeys(allele_list))
     seen = set(out)
@@ -2206,13 +2024,13 @@ def _score_alleles_for_panel(allele_list: list[str], hits: pd.DataFrame) -> list
                 seen.add(allele)
 
     for row in hits.to_dict(orient="records"):
-        if not _is_predicted_restriction_row(row):
-            restriction_alleles = _exact_hla_alleles(row.get("mhc_restriction", ""))
+        if not is_predicted_restriction_row(row):
+            restriction_alleles = exact_hla_alleles(row.get("mhc_restriction", ""))
             if len(restriction_alleles) > 1 and panel_alleles & restriction_alleles:
                 add_alleles(restriction_alleles)
 
-        if _has_usable_sample_allele_set(row, allow_partial_subset=False):
-            add_alleles(_exact_hla_alleles(row.get("mhc_allele_set", "")))
+        if has_usable_sample_allele_set(row, allow_partial_subset=False):
+            add_alleles(exact_hla_alleles(row.get("mhc_allele_set", "")))
     return out
 
 
@@ -2255,7 +2073,8 @@ def _score_presentations(
     return pd.concat(frames, ignore_index=True)
 
 
-def _score_lookup(scores: pd.DataFrame) -> dict[tuple[str, str], float]:
+def index_presentation_scores(scores: pd.DataFrame) -> dict[tuple[str, str], float]:
+    """Map ``(peptide, allele)`` to finite ``presentation_percentile`` values."""
     if scores.empty or "presentation_percentile" not in scores.columns:
         return {}
     return {
@@ -2312,11 +2131,12 @@ def _new_evidence_bucket() -> _RawEvidenceBucket:
     }
 
 
-def _add_evidence(
+def record_ms_evidence(
     stats: dict[tuple[str, str | None, str], _RawEvidenceBucket],
     key: tuple[str, str | None, str],
     row: Mapping[Any, Any] | pd.Series,
 ) -> None:
+    """Accumulate one MS observation row into a panel evidence bucket."""
     bucket = stats.setdefault(key, _new_evidence_bucket())
     bucket["ms_hit_count"] = bucket["ms_hit_count"] + 1
     restriction = row.get("mhc_restriction")
@@ -2342,14 +2162,14 @@ def _add_evidence(
             stripped = value.strip()
             if stripped:
                 bucket["ms_samples"].add(stripped)
-    bucket["ms_in_cancer"] = bucket["ms_in_cancer"] or _is_truthy(row.get("src_cancer", False))
-    bucket["ms_in_healthy_tissue"] = bucket["ms_in_healthy_tissue"] or _is_truthy(
+    bucket["ms_in_cancer"] = bucket["ms_in_cancer"] or is_truthy(row.get("src_cancer", False))
+    bucket["ms_in_healthy_tissue"] = bucket["ms_in_healthy_tissue"] or is_truthy(
         row.get("src_healthy_tissue", False)
     )
-    ev_source = _row_restriction_evidence(row)
+    ev_source = restriction_evidence_source(row)
     if ev_source:
         bucket["ms_restriction_evidence"].add(ev_source)
-    if _is_predicted_restriction_row(row):
+    if is_predicted_restriction_row(row):
         bucket["ms_predicted_restriction_hit_count"] = (
             bucket["ms_predicted_restriction_hit_count"] + 1
         )
@@ -2359,9 +2179,9 @@ def _add_evidence(
     expr = row.get("antigen_expression_mode")
     if isinstance(expr, str) and expr.strip():
         bucket["ms_antigen_expression_modes"].add(expr.strip().lower())
-    if _is_truthy(row.get("is_perturbed_arm", False)):
+    if is_truthy(row.get("is_perturbed_arm", False)):
         bucket["ms_perturbed_hit_count"] = bucket["ms_perturbed_hit_count"] + 1
-    if _is_truthy(row.get("is_engineered_antigen", False)):
+    if is_truthy(row.get("is_engineered_antigen", False)):
         bucket["ms_engineered_hit_count"] = bucket["ms_engineered_hit_count"] + 1
 
 
@@ -2394,7 +2214,8 @@ def _merge_raw_evidence_buckets(*buckets: _RawEvidenceBucket | None) -> _RawEvid
     return merged
 
 
-def _finalize_evidence_bucket(bucket: _RawEvidenceBucket) -> _FinalizedEvidenceBucket:
+def finalize_ms_evidence(bucket: _RawEvidenceBucket) -> _FinalizedEvidenceBucket:
+    """Convert an accumulated raw MS evidence bucket into serializable counts/strings."""
     ms_source_count = len(bucket["ms_pmids"])
     if ms_source_count == 0:
         ms_source_count = len(bucket["ms_samples"])
@@ -2426,14 +2247,6 @@ def _evidence_tier_counts(
     return counts
 
 
-def _is_truthy(value: object) -> bool:
-    if isinstance(value, bool):
-        return value
-    if pd.isna(value):
-        return False
-    return str(value).strip().lower() in {"true", "1", "yes"}
-
-
 def _is_best_deconvolved_allele(
     peptide: str,
     allele: str,
@@ -2453,7 +2266,7 @@ def _is_best_deconvolved_allele(
     return allele_score <= min(candidate_scores) + 1e-12
 
 
-def _build_evidence_stats(
+def build_ms_evidence_stats(
     hits: pd.DataFrame,
     allele_list: list[str],
     score_lookup: dict[tuple[str, str], float],
@@ -2488,13 +2301,13 @@ def _build_evidence_stats(
         if not isinstance(peptide_value, str) or not peptide_value.strip():
             continue
         peptide = peptide_value.strip()
-        restriction_alleles = _exact_hla_alleles(row.get("mhc_restriction", ""))
-        is_monoallelic = _is_truthy(row.get("is_monoallelic", False))
-        is_predicted_restriction = _is_predicted_restriction_row(row)
+        restriction_alleles = exact_hla_alleles(row.get("mhc_restriction", ""))
+        is_monoallelic = is_truthy(row.get("is_monoallelic", False))
+        is_predicted_restriction = is_predicted_restriction_row(row)
         trusted_restriction_alleles = set() if is_predicted_restriction else restriction_alleles
         exact_panel_alleles = trusted_restriction_alleles & panel_alleles
-        sample_alleles = _exact_hla_alleles(row.get("mhc_allele_set", ""))
-        usable_sample_set = bool(sample_alleles) and _has_usable_sample_allele_set(
+        sample_alleles = exact_hla_alleles(row.get("mhc_allele_set", ""))
+        usable_sample_set = bool(sample_alleles) and has_usable_sample_allele_set(
             row, allow_partial_subset=False
         )
         matched = False
@@ -2509,19 +2322,19 @@ def _build_evidence_stats(
             and exact_panel_alleles
         ):
             for allele in exact_panel_alleles:
-                _add_evidence(stats, (peptide, allele, "monoallelic_ms"), row)
+                record_ms_evidence(stats, (peptide, allele, "monoallelic_ms"), row)
             matched = True
         elif usable_sample_set:
             for allele in sorted(panel_alleles & sample_alleles):
                 if _is_best_deconvolved_allele(peptide, allele, sample_alleles, score_lookup):
-                    _add_evidence(stats, (peptide, allele, "sample_allele_ms"), row)
+                    record_ms_evidence(stats, (peptide, allele, "sample_allele_ms"), row)
                     matched = True
         elif exact_panel_alleles:
             for allele in exact_panel_alleles:
                 if _is_best_deconvolved_allele(
                     peptide, allele, trusted_restriction_alleles, score_lookup
                 ):
-                    _add_evidence(stats, (peptide, allele, "sample_allele_ms"), row)
+                    record_ms_evidence(stats, (peptide, allele, "sample_allele_ms"), row)
                     matched = True
 
         if not matched and (
@@ -2534,12 +2347,12 @@ def _build_evidence_stats(
                 )
             )
         ):
-            _add_evidence(stats, (peptide, None, "unrestricted_ms"), row)
+            record_ms_evidence(stats, (peptide, None, "unrestricted_ms"), row)
 
     # Suppress unrestricted_ms for peptides that already have allele-specific MS
     # anywhere in hits. Remaining untyped class-I MS peptides attest to
     # endogenous antigen processing and stay keyed as (peptide, None, "unrestricted_ms")
-    # so _candidate_rows admits any requested panel allele crossing the
+    # so build_panel_candidates admits any requested panel allele crossing the
     # unrestricted_ms presentation-percentile threshold.
     unrestricted_keys = [key for key in stats if key[2] == "unrestricted_ms" and key[1] is None]
     for key in unrestricted_keys:
@@ -2555,16 +2368,16 @@ def _build_evidence_stats(
         peptide, allele, tier = key
         if tier == "monoallelic_ms" and allele is not None:
             sample_bucket = stats.get((peptide, allele, "sample_allele_ms"))
-            merged_stats[key] = _finalize_evidence_bucket(
+            merged_stats[key] = finalize_ms_evidence(
                 _merge_raw_evidence_buckets(bucket, sample_bucket)
             )
         else:
-            merged_stats[key] = _finalize_evidence_bucket(bucket)
+            merged_stats[key] = finalize_ms_evidence(bucket)
 
     return merged_stats
 
 
-def _candidate_rows(
+def build_panel_candidates(
     scores: pd.DataFrame,
     pep_df: pd.DataFrame,
     allele_list: list[str],

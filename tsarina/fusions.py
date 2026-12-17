@@ -46,8 +46,8 @@ from typing import SupportsIndex, SupportsInt
 
 import pandas as pd
 
-from .peptides import AA20, _reference_overlapping_peptides
-from .viral import DEFAULT_PEPTIDE_LENGTHS, _proteome_kmers_from_sequences
+from .peptides import AA20, proteome_kmers, reference_overlapping_peptides
+from .viral import DEFAULT_PEPTIDE_LENGTHS
 
 FUSION_PEPTIDE_COLUMNS: tuple[str, ...] = (
     "label",
@@ -274,7 +274,7 @@ def fusion_junction_peptides(
     used_lengths = tuple(sorted({int(k) for k in out["length"].unique()}))
 
     if host_proteins is not None:
-        host_kmers = _proteome_kmers_from_sequences(host_proteins, used_lengths)
+        host_kmers = proteome_kmers(host_proteins, used_lengths)
         overlapping = candidate_peptides & host_kmers
     else:
         from .species import resolve_species_context
@@ -282,7 +282,7 @@ def fusion_junction_peptides(
         ctx = resolve_species_context(host_species, ensembl_release=ensembl_release)
         release = ctx.ensembl_release if ctx.ensembl_release is not None else ensembl_release
         if ctx.is_human_host:
-            overlapping = _reference_overlapping_peptides(
+            overlapping = reference_overlapping_peptides(
                 candidate_peptides,
                 ensembl_release=release,
                 lengths=used_lengths,

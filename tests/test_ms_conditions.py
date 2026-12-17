@@ -873,11 +873,11 @@ def test_status_surfaces_overlay_condition_policy():
 
 
 def test_vaccine_report_surfaces_ms_condition_scope_and_rejections():
-    """_condition_rejection_summary formats condition rejection counts distinctly from modality."""
-    from tsarina.vaccine_report import _condition_rejection_summary
+    """summarize_condition_rejections formats condition rejection counts distinctly from modality."""
+    from tsarina.vaccine_report import summarize_condition_rejections
 
     empty_res = {"source_tables": {}}
-    assert _condition_rejection_summary(empty_res) == "0 condition-rejected observations"
+    assert summarize_condition_rejections(empty_res) == "0 condition-rejected observations"
 
     mixed_res = {
         "source_tables": {
@@ -894,7 +894,7 @@ def test_vaccine_report_surfaces_ms_condition_scope_and_rejections():
             )
         }
     }
-    summary = _condition_rejection_summary(mixed_res)
+    summary = summarize_condition_rejections(mixed_res)
     assert summary == (
         "3 condition-rejected observation(s): exogenous_pulsed_antigen=2, unprofiled_arm=1"
     )

@@ -10,7 +10,7 @@ vocabulary moves; that is what these tests are.
 from hitlist.curation import ALLELE_RESOLUTION_ORDER, MHC_ALLELE_PROVENANCE_VALUES
 
 from tsarina.cli_hits import _SUPPORTED_RESOLUTIONS
-from tsarina.spanning import _SAMPLE_NARROWED_PROVENANCES
+from tsarina.mhc import SAMPLE_NARROWED_PROVENANCES
 
 #: Exact restrictions need no candidate bag. Study pools and unmatched rows
 #: cannot establish a sample-specific restriction, including locus/serotype pools.
@@ -40,10 +40,8 @@ def test_supported_resolutions_omit_only_the_catch_all_level():
 
 def test_sample_narrowed_provenances_partition_hitlist_vocabulary():
     """A new upstream provenance value has to be classified, not ignored."""
-    assert not (_SAMPLE_NARROWED_PROVENANCES & _NOT_SAMPLE_NARROWED)
-    assert set(MHC_ALLELE_PROVENANCE_VALUES) <= (
-        _SAMPLE_NARROWED_PROVENANCES | _NOT_SAMPLE_NARROWED
-    )
+    assert not (SAMPLE_NARROWED_PROVENANCES & _NOT_SAMPLE_NARROWED)
+    assert set(MHC_ALLELE_PROVENANCE_VALUES) <= (SAMPLE_NARROWED_PROVENANCES | _NOT_SAMPLE_NARROWED)
 
 
 def test_allele_set_completeness_and_typing_resolution_vocabularies():
@@ -53,19 +51,19 @@ def test_allele_set_completeness_and_typing_resolution_vocabularies():
         MHC_TYPING_RESOLUTION_VALUES,
     )
 
-    from tsarina.spanning import (
-        _INCOMPLETE_DECONVOLUTION_COMPLETENESS,
-        _NON_SAMPLE_GENOTYPE_COMPLETENESS,
+    from tsarina.mhc import (
+        INCOMPLETE_DECONVOLUTION_COMPLETENESS,
+        NON_SAMPLE_GENOTYPE_COMPLETENESS,
     )
 
     usable_for_deconvolution = {"complete", "partial_unresolved_tokens"}
-    assert not (usable_for_deconvolution & _INCOMPLETE_DECONVOLUTION_COMPLETENESS)
+    assert not (usable_for_deconvolution & INCOMPLETE_DECONVOLUTION_COMPLETENESS)
     assert set(MHC_ALLELE_SET_COMPLETENESS_VALUES) <= (
-        usable_for_deconvolution | _INCOMPLETE_DECONVOLUTION_COMPLETENESS
+        usable_for_deconvolution | INCOMPLETE_DECONVOLUTION_COMPLETENESS
     )
-    assert "pooled_or_over_diploid" in _NON_SAMPLE_GENOTYPE_COMPLETENESS
-    assert "partial_subset" in _INCOMPLETE_DECONVOLUTION_COMPLETENESS
-    assert "partial_subset" not in _NON_SAMPLE_GENOTYPE_COMPLETENESS
+    assert "pooled_or_over_diploid" in NON_SAMPLE_GENOTYPE_COMPLETENESS
+    assert "partial_subset" in INCOMPLETE_DECONVOLUTION_COMPLETENESS
+    assert "partial_subset" not in NON_SAMPLE_GENOTYPE_COMPLETENESS
     assert set(MHC_TYPING_RESOLUTION_VALUES) == {
         "single_allele",
         "multi_allele",

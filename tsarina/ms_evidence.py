@@ -348,10 +348,10 @@ def cta_healthy_tissue_ms_hits(
     norm_sex: str | None = None
     norm_elig = "all_adult"
     if patient_sex is not None:
-        from .cta_selection import _normalize_patient_sex, _normalize_sex_eligibility
+        from .cta_selection import normalize_patient_sex, normalize_sex_eligibility
 
-        norm_sex = _normalize_patient_sex(patient_sex)
-        norm_elig = _normalize_sex_eligibility(sex_eligibility)
+        norm_sex = normalize_patient_sex(patient_sex)
+        norm_elig = normalize_sex_eligibility(sex_eligibility)
 
     if evidence_package is not None:
         df = load_ms_evidence(

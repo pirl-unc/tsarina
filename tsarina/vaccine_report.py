@@ -9,13 +9,14 @@ from pathlib import Path
 import pandas as pd
 
 
-def _json_value(value):
+def json_safe(value):
+    """Recursively convert DataFrames and tuples into JSON-serializable values."""
     if isinstance(value, pd.DataFrame):
         return json.loads(value.to_json(orient="records"))
     if isinstance(value, dict):
-        return {k: _json_value(v) for k, v in value.items()}
+        return {k: json_safe(v) for k, v in value.items()}
     if isinstance(value, (tuple, list)):
-        return [_json_value(v) for v in value]
+        return [json_safe(v) for v in value]
     return value
 
 
@@ -32,7 +33,8 @@ _CONDITION_REJECTION_REASONS: frozenset[str] = frozenset(
 )
 
 
-def _condition_rejection_summary(result) -> str:
+def summarize_condition_rejections(result) -> str:
+    """Format arm-condition MS rejection counts for vaccine reports."""
     rejected = result.get("source_tables", {}).get("rejected_ms_observations")
     if not isinstance(rejected, pd.DataFrame) or rejected.empty:
         return "0 condition-rejected observations"
@@ -48,7 +50,8 @@ def _condition_rejection_summary(result) -> str:
     return f"{len(cond)} condition-rejected observation(s): {counts}"
 
 
-def _fasta(path, label, sequence):
+def write_fasta(path, label, sequence):
+    """Write a single 80-column wrapped FASTA record to *path*."""
     path.write_text(
         f">{label}\n" + "\n".join(sequence[i : i + 80] for i in range(0, len(sequence), 80)) + "\n"
     )
@@ -112,13 +115,13 @@ def write_vaccine_report(result, output_dir):
             if frame.empty and name in empty_columns:
                 frame = pd.DataFrame(columns=empty_columns[name])
             frame.to_csv(out / f"{name}.csv", index=False)
-        _fasta(out / "protein.fasta", "cta_vaccine_protein", design["protein"])
-        _fasta(
+        write_fasta(out / "protein.fasta", "cta_vaccine_protein", design["protein"])
+        write_fasta(
             out / "cds.fasta",
             f"cta_vaccine_cds_{result['config']['vaccine_type']}",
             design["cds_nt"],
         )
-        _fasta(
+        write_fasta(
             out / "full.fasta",
             f"cta_vaccine_full_{result['config']['vaccine_type']}",
             design["full_nt"],
@@ -163,7 +166,7 @@ def write_vaccine_report(result, output_dir):
         "",
         "MS modality and positive detection are established through Hitlist's assay classifier (positive MS assay method/outcome or curated MS-only supplementary source). Explicit non-MS, binding, negative, conflicting and unknown/unestablished outcome records are excluded; `rejected_ms_observations.csv` preserves the source rows and reasons. Nonbinding is not equivalent to MS (Hitlist #644).",
         "",
-        f'MS condition scope: **{result["config"].get("ms_condition_scope", "endogenous_only")}**. Explicitly unprofiled curated arms (`arm_profiled == "false"`) are always excluded; engineered/exogenous antigen introductions (`exogenous_pulsed`, `overexpressed_transgene`, `minigene`) and perturbed arms are gated per the configured scope, with all excluded rows and reasons preserved in `rejected_ms_observations.csv` ({_condition_rejection_summary(result)}). Arm-condition provenance (`antigen_expression_mode`, `intervention_type`, `is_control_arm`, `arm_condition_linkage`) is retained on `protein_ms_map.csv` and `ms_assignments.csv`.',
+        f'MS condition scope: **{result["config"].get("ms_condition_scope", "endogenous_only")}**. Explicitly unprofiled curated arms (`arm_profiled == "false"`) are always excluded; engineered/exogenous antigen introductions (`exogenous_pulsed`, `overexpressed_transgene`, `minigene`) and perturbed arms are gated per the configured scope, with all excluded rows and reasons preserved in `rejected_ms_observations.csv` ({summarize_condition_rejections(result)}). Arm-condition provenance (`antigen_expression_mode`, `intervention_type`, `is_control_arm`, `arm_condition_linkage`) is retained on `protein_ms_map.csv` and `ms_assignments.csv`.',
         "",
         f"MS support mode: **{result['config']['ms_support_mode']}**. Sample-affinity mode retains the exact observed peptide with every typed sample allele predicted below {result['config']['ms_affinity_nm']:g} nM; it does not require best-of-haplotype or presentation-percentile selection. Untyped sample support by panel prediction: {result['config']['allow_untyped_ms']}. Study-wide allele pools are not sample genotypes. `ms_assignments.csv`, when present, links each observation to its measured or predicted assignment; `hla_support_counts.csv` reports distinct retained peptide counts by allele and evidence tier. Presentation mode uses the tier-percentile policy below. Neither mode infers a nested unobserved peptide from a longer observed sequence.",
         "",
@@ -325,7 +328,7 @@ def write_vaccine_report(result, output_dir):
         for p in sorted(out.rglob("*"))
         if p.is_file()
     }
-    manifest = _json_value({**result, "artifact_sha256": hashes})
+    manifest = json_safe({**result, "artifact_sha256": hashes})
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2, allow_nan=False) + "\n")
 
 

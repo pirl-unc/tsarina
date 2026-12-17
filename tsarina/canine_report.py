@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from .vaccine_report import _fasta, _json_value
+from .vaccine_report import json_safe, write_fasta
 
 
 def _figures(result, out):
@@ -195,13 +195,15 @@ def write_canine_report(result, bundle, output_dir):
     (out / "input-bundle.json").write_text(json.dumps(bundle, indent=2, allow_nan=False) + "\n")
     design = result["design"]
     if design:
-        _fasta(out / "UNAPPROVED-antigen.fasta", "canine_exploratory_unassessed", design["protein"])
-        _fasta(
+        write_fasta(
+            out / "UNAPPROVED-antigen.fasta", "canine_exploratory_unassessed", design["protein"]
+        )
+        write_fasta(
             out / "UNAPPROVED-coding.fasta",
             result["config"]["vaccine_type"],
             design["coding_sequence"],
         )
-        _fasta(
+        write_fasta(
             out / "UNAPPROVED-construct.fasta",
             result["config"]["vaccine_type"],
             design["nucleotide_sequence"],
@@ -301,6 +303,6 @@ def write_canine_report(result, bundle, output_dir):
     )
     hashes = {p.name: sha256(p.read_bytes()).hexdigest() for p in out.iterdir() if p.is_file()}
     (out / "manifest.json").write_text(
-        json.dumps(_json_value({**result, "artifact_sha256": hashes}), indent=2, allow_nan=False)
+        json.dumps(json_safe({**result, "artifact_sha256": hashes}), indent=2, allow_nan=False)
         + "\n"
     )

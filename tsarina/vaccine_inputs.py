@@ -417,7 +417,7 @@ def filter_ms_modality(hits):
     """
     from hitlist.assays import ASSAY_COLUMNS, annotate_assays
 
-    from .spanning import _is_truthy
+    from .mhc import is_truthy
 
     if hits.empty:
         rejected = hits.copy()
@@ -444,7 +444,7 @@ def filter_ms_modality(hits):
         .str.lower()
     )
     legacy_binding = (
-        hits["is_binding_assay"].map(_is_truthy)
+        hits["is_binding_assay"].map(is_truthy)
         if "is_binding_assay" in hits.columns
         else pd.Series(False, index=hits.index)
     )
@@ -504,17 +504,16 @@ def sample_affinity_support(hits, scores, alleles, cutoff, allow_untyped):
     observed peptide remains the evidence unit; nested peptide inference is not
     used. Study-wide allele pools are not individual sample genotypes.
     """
-    from .ms_conditions import CONDITION_PROVENANCE_COLUMNS, enrich_ms_conditions
-    from .spanning import (
-        _add_evidence,
-        _exact_hla_alleles,
-        _finalize_evidence_bucket,
-        _has_usable_sample_allele_set,
-        _is_predicted_restriction_row,
-        _is_truthy,
-        _row_restriction_evidence,
-        _row_restriction_evidence_code,
+    from .mhc import (
+        exact_hla_alleles,
+        has_usable_sample_allele_set,
+        is_predicted_restriction_row,
+        is_truthy,
+        restriction_evidence_code,
+        restriction_evidence_source,
     )
+    from .ms_conditions import CONDITION_PROVENANCE_COLUMNS, enrich_ms_conditions
+    from .spanning import finalize_ms_evidence, record_ms_evidence
 
     if not hits.empty and not (set(CONDITION_PROVENANCE_COLUMNS) <= set(hits.columns)):
         hits = enrich_ms_conditions(hits)
@@ -523,18 +522,18 @@ def sample_affinity_support(hits, scores, alleles, cutoff, allow_untyped):
     stats, assignments = {}, []
     for row in hits.to_dict(orient="records"):
         peptide = str(row["peptide"])
-        restriction = _exact_hla_alleles(row.get("mhc_restriction", ""))
-        is_predicted = _is_predicted_restriction_row(row)
-        ev_source = _row_restriction_evidence(row)
-        ev_code = _row_restriction_evidence_code(row)
-        if _has_usable_sample_allele_set(row, allow_partial_subset=True):
-            sample = _exact_hla_alleles(row.get("mhc_allele_set", ""))
+        restriction = exact_hla_alleles(row.get("mhc_restriction", ""))
+        is_predicted = is_predicted_restriction_row(row)
+        ev_source = restriction_evidence_source(row)
+        ev_code = restriction_evidence_code(row)
+        if has_usable_sample_allele_set(row, allow_partial_subset=True):
+            sample = exact_hla_alleles(row.get("mhc_allele_set", ""))
         elif is_predicted:
             sample = set()
         else:
             sample = restriction
         mono = (
-            _is_truthy(row.get("is_monoallelic", False))
+            is_truthy(row.get("is_monoallelic", False))
             and not is_predicted
             and len(restriction) == 1
         )
@@ -551,7 +550,7 @@ def sample_affinity_support(hits, scores, alleles, cutoff, allow_untyped):
             affinity = float(lookup.loc[(peptide, allele), "affinity_nm"])
             if affinity >= cutoff:
                 continue
-            _add_evidence(stats, (peptide, allele, tier), row)
+            record_ms_evidence(stats, (peptide, allele, tier), row)
             assignments.append(
                 {
                     "peptide": peptide,
@@ -580,7 +579,7 @@ def sample_affinity_support(hits, scores, alleles, cutoff, allow_untyped):
                         "allele": allele,
                         "length": len(peptide),
                         "evidence_tier": tier,
-                        **_finalize_evidence_bucket(stats[peptide, allele, tier]),
+                        **finalize_ms_evidence(stats[peptide, allele, tier]),
                         **score,
                     }
                 )
@@ -610,7 +609,8 @@ def sample_affinity_support(hits, scores, alleles, cutoff, allow_untyped):
     return result
 
 
-def _concat_audit_rejections(first: pd.DataFrame, second: pd.DataFrame) -> pd.DataFrame:
+def concat_audit_rejections(first: pd.DataFrame, second: pd.DataFrame) -> pd.DataFrame:
+    """Concatenate two MS audit-rejection tables preserving columns when empty."""
     if first.empty and second.empty:
         cols = list(dict.fromkeys([*first.columns, *second.columns, "rejection_reason"]))
         return pd.DataFrame(columns=cols)
@@ -643,10 +643,10 @@ def panel_ms_support(
     from .indexing import load_ms_evidence
     from .scoring import score_presentation
     from .spanning import (
-        _build_evidence_stats,
-        _candidate_rows,
-        _score_alleles_for_panel,
-        _score_lookup,
+        build_ms_evidence_stats,
+        build_panel_candidates,
+        index_presentation_scores,
+        score_alleles_for_panel,
     )
 
     if not peptides:
@@ -671,7 +671,7 @@ def panel_ms_support(
         exclude_unprofiled=True,
         return_rejected=True,
     )
-    rejected = _concat_audit_rejections(modality_rejected, condition_rejected)
+    rejected = concat_audit_rejections(modality_rejected, condition_rejected)
     attrs = {
         "queried_ms_observations": hits,
         "rejected_ms_observations": rejected,
@@ -684,7 +684,7 @@ def panel_ms_support(
         result.attrs.update(attrs)
         return result
     wanted = sorted(set(hits.peptide))
-    score_alleles = _score_alleles_for_panel(alleles, hits)
+    score_alleles = score_alleles_for_panel(alleles, hits)
     scores = score_presentation(wanted, score_alleles, predictor=predictor)
     if scores.duplicated(["peptide", "allele"]).any():
         raise ValueError("Duplicate MS predictions")
@@ -705,8 +705,8 @@ def panel_ms_support(
         raise ValueError("Invalid MS presentation percentiles; allele inference cannot proceed")
     meta = pd.DataFrame({"peptide": wanted, "gene_name": "candidate"})
     meta["length"] = meta.peptide.str.len()
-    evidence = _build_evidence_stats(hits, alleles, _score_lookup(scores))
-    result = _candidate_rows(
+    evidence = build_ms_evidence_stats(hits, alleles, index_presentation_scores(scores))
+    result = build_panel_candidates(
         scores,
         meta,
         alleles,
