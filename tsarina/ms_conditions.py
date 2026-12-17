@@ -12,11 +12,13 @@
 
 """Arm-level perturbation, profiling, and antigen-expression condition provenance.
 
-Bridges Hitlist 2.150.0's curated MS arm perturbation registry
+Provides Tsarina's ``condition_scope`` filtering and derived condition flags on
+top of Hitlist's structured MS arm perturbation schema
 (:func:`hitlist.perturbation_schema.extract_structured_perturbation_contrasts`,
-pirl-unc/hitlist#1294) with observation-level MS rows until Hitlist natively
-materializes arm foreign keys and propagates arm metadata through
-:func:`hitlist.aggregate.attribute_peptides` (pirl-unc/hitlist#1570).
+pirl-unc/hitlist#1294) and native observation-level arm linkage
+(``OBSERVATION_ARM_LINKAGE_COLUMNS`` in Hitlist >=2.155.0,
+pirl-unc/hitlist#1570, #1605), with registry-backed enrichment for pre-v13
+indexes and raw IEDB/CEDAR scans.
 
 Design invariants:
 - Never fabricate ``unperturbed_control`` for unlinked, role-free, unresolved,

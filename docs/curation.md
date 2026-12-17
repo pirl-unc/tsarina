@@ -6,7 +6,7 @@ with target-selection evidence, but never maintains a second CTA universe.
 
 ## Current selection and historical evidence
 
-Tsarina requires Python >=3.11, OncoRef >=1.67.17 and Hitlist >=2.150.0.
+Tsarina requires Python >=3.11, OncoRef >=1.67.21 and Hitlist >=2.155.0.
 Default human, mouse, and canine (`canis_familiaris`) membership reads
 OncoRef's unified cross-species `oncoref.antigens` catalog (policy
 `oncoref.target-selection.*`), enriched with canonical gene identities from
