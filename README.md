@@ -28,15 +28,15 @@ See: [documentation](docs/index.md) and [Ecosystem & Python API](docs/ecosystem-
 
 | Package | Owns |
 |---|---|
-| [oncoref](https://github.com/pirl-unc/oncoref) | Gene-level CTA & 4-way sex-restricted selection (evaluated human, mouse, and dog), clinical clearance, 1-mm near-self metrics, proteoform groups, 188 curated cancer fusions, TCGA/HPA/GLOBOCAN burden |
-| [hitlist](https://github.com/pirl-unc/hitlist) | Public MS observations (IEDB/CEDAR/studies), canonical organ/vital-organ & sex-reproductive taxonomy, restriction-aware MS attribution, endogenous vs. engineered antigen provenance, recurrent 1-aa mutant ligand discovery, verified packages, dataset registry |
+| [oncoref](https://github.com/pirl-unc/oncoref) | Unified cross-species `oncoref.antigens` catalog (human, mouse, dog) with biological origin codes, pediatric & sensory/CNS micro-niche cautions, 4-way sex-restricted selection, clinical clearance, AA21-aware 1-mm near-self metrics, proteoform groups, 188 curated cancer fusions, TCGA/HPA/GLOBOCAN burden |
+| [hitlist](https://github.com/pirl-unc/hitlist) | Public MS observations (IEDB/CEDAR/studies), canonical organ/vital-organ & sex-reproductive taxonomy, restriction-aware MS attribution, arm-level perturbation/control/profiling provenance (`hitlist>=2.150.0`, native observation arm linkage in `>=2.155.0`), endogenous vs. engineered antigen gating, recurrent 1-aa mutant ligand discovery, verified packages, dataset registry |
 | [pyensembl](https://github.com/openvax/pyensembl) / [orfdata](https://github.com/openvax/orfdata) | Reference coding proteomes (Ensembl 112 human, 115 mouse, 98 dog) and optional IARC GDC / RefSeq viral ORFs |
 | [mhcgnomes](https://github.com/openvax/mhcgnomes) | HLA, H-2, and DLA allele, serotype, and species parsing |
 | [mhcflurry](https://github.com/openvax/mhcflurry) / [mhctools](https://github.com/openvax/mhctools) / [topiary](https://github.com/openvax/topiary) | MHC presentation and affinity prediction (`pepsickle` + `dnachisel` for vaccine cleavage & mRNA design) |
 
 ## Install
 
-Requires Python 3.11 or newer, `oncoref>=1.67.17`, `hitlist>=2.73.1`, and `datacache>=1.38.0`.
+Requires Python 3.11 or newer, `oncoref>=1.67.17`, `hitlist>=2.150.0`, and `datacache>=1.38.0`.
 
 ```bash
 pip install tsarina
@@ -108,12 +108,14 @@ for setup and interpretation.
 | Viral | 9 built-in UniProt oncogenic viruses plus optional `orfdata` IARC GDC subsets (15/20/37 viruses) & RefSeq viral ORFs | Virus detected in the tumor |
 | Mutant | 19 recurrent hotspots across 7 driver genes | Matching mutation detected in the tumor |
 
-Oncoref is the single authority for CTA membership, aliases, HPA restriction
-calls, and proteoform groups. Tsarina adds downstream evidence and scoring
-without maintaining a second CTA definition library. Default human membership
-uses `oncoref.target_selection.results()`; historical HPA annotations remain
-available through `CTA_hpa_evidence()`. The exact boundary is
-documented in [CTA ownership and downstream evidence](docs/curation.md).
+Oncoref is the single authority for CTA membership, aliases, biological origin
+codes, pediatric and sensory/CNS micro-niche cautions, HPA restriction calls,
+and proteoform groups. Tsarina adds downstream evidence and scoring without
+maintaining a second CTA definition library. Default human, mouse, and canine
+membership reads OncoRef's unified `oncoref.antigens` catalog (policy
+`oncoref.target-selection.*`); historical HPA annotations remain available
+through `CTA_hpa_evidence()`. The exact boundary is documented in
+[CTA ownership and downstream evidence](docs/curation.md).
 
 ## How ranking works
 
@@ -127,7 +129,13 @@ Target selection follows five stages:
 
 Public MS evidence strengthens a candidate but does not redefine CTA
 membership. Healthy, direct-ex-vivo observations outside reproductive tissues
-and thymus are treated as safety evidence.
+and thymus are treated as safety evidence. Explicitly unprofiled MS arms are
+excluded across workflows; `tsarina panel`, `tsarina vaccine`, healthy-tissue
+MS screens, and the bundled gene MS safety overlay exclude engineered-antigen
+artifacts (`exogenous_pulsed`, `overexpressed_transgene`, `minigene`) by
+default while retaining physiological inflammatory/infectious healthy-tissue
+observations as safety caveats. Control arm filtering with
+`--ms-condition-scope` across `hits`, `personalize`, `panel`, and `vaccine`.
 
 ## Documentation
 

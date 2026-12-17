@@ -86,6 +86,51 @@ Reproductive-tissue and thymus observations are not silently relabeled as
 healthy somatic risk. Cell-line and EBV-LCL observations remain distinguishable
 from direct-ex-vivo evidence.
 
+## MS arm conditions and antigen-expression provenance
+
+Hitlist `>=2.150.0` provides curated study-arm perturbation, comparator-control,
+profiling, and antigen-expression metadata (`hitlist.perturbation_schema`), and
+Hitlist `>=2.155.0` materializes observation-level arm linkage
+(`OBSERVATION_ARM_LINKAGE_COLUMNS`) directly in `attribute_peptides()`.
+Tsarina exposes this provenance through `enrich_ms_conditions()`,
+`filter_ms_conditions()`, and `--ms-condition-scope` across `tsarina hits`,
+`tsarina personalize`, `tsarina panel`, and `tsarina vaccine`.
+
+| Scope (`VALID_CONDITION_SCOPES`) | Retains | Workflow defaults |
+|---|---|---|
+| `all` | All profiled observations, attaching full condition provenance | `tsarina hits`, `tsarina personalize` (`personalized_targets`) |
+| `endogenous_only` | Excludes explicitly unprofiled arms and engineered antigen sources (`exogenous_pulsed`, `overexpressed_transgene`, `minigene`) | `tsarina panel` (`spanning_pmhc_set`), `tsarina vaccine` (`design_vaccine`) |
+| `exclude_perturbed` | Also excludes observations linked to active or mixed perturbation arms (`cytokine`, `small_molecule_drug`, `infection`, `knockout`, `knockdown`, `transfection`, `overexpression`, `stimulation`, `maturation`, `rescue`, `antigen_exposure`, `mixed`) | Opt-in across workflows |
+| `unperturbed_control_only` | Retains only affirmative baseline unperturbed control arms (`intervention_type == "unperturbed_control"`, `is_control_arm == True`, non-engineered, profiled) | Opt-in across workflows |
+
+Condition handling enforces four invariants:
+
+- **Unprofiled arms are never credited as MS evidence.** Rows resolving to
+  `profiled == "false"` are excluded across all scopes, while missing profiling
+  status (`""`) stays distinct from `"false"`.
+- **Comparator role is orthogonal to baseline status.** `is_control_arm` and
+  `control_role` track experimental comparator status independently of
+  `intervention_type == "unperturbed_control"`, so rescued or treated comparator
+  arms are not mislabeled as unperturbed baselines.
+- **Ambiguous arms are never fabricated as baseline.** Unlinked, role-free,
+  unresolved, or heterogeneous multi-arm observations retain explicit
+  `arm_condition_linkage` provenance (such as `multi_arm_ambiguous` or
+  `shared_multi_arm`) instead of defaulting to `unperturbed_control`.
+- **Safety vs. efficacy asymmetry.** Healthy-tissue safety screens
+  (`tsarina hits --healthy-tissue`, `cta_healthy_tissue_ms_hits()`, and the
+  bundled `gene-ms-safety-evidence.csv` overlay) exclude unprofiled arms and
+  engineered-antigen artifacts (`exogenous_pulsed`, `overexpressed_transgene`,
+  `minigene`) by default while **retaining** physiological/inflammatory
+  perturbations (`cytokine`, `infection`, `maturation`, `stimulation`) on
+  healthy somatic tissue as off-tumor safety caveats
+  (`ms_healthy_somatic_perturbed_peptide_count`). Pass `--include-engineered-ms`
+  (or `exclude_engineered=False` in Python) to inspect engineered rows.
+
+The bundled gene MS safety overlay records `condition_policy:
+"exclude_unprofiled_and_engineered_antigen"` in
+`tsarina/data/gene-ms-safety-evidence.meta.json`; `tsarina status` displays this
+policy alongside overlay freshness.
+
 ## Install and register datasets
 
 List all datasets Tsarina knows about (grouped by Hitlist structured category),
@@ -156,19 +201,21 @@ needs the sources to fingerprint — so it is used as found.
 
 ### Verified Hitlist 2.x packages
 
-Hitlist 2.73+ reads hash-verified evidence packages directly through
+Hitlist `2.150+` reads hash-verified evidence packages directly through
 `hitlist.verify_package()` and `hitlist.load_mhc_elution(..., package=...)` /
 `hitlist.load_all_evidence(..., modalities=..., attach_genes=True, package=...)`
 (covering both standalone MHC packages written by `write_mhc_evidence_package()`
-and full multi-modality packages). It also ships `mhc_allele_set_completeness`
-and `mhc_typing_resolution` so Tsarina excludes `pooled_or_over_diploid` cohort
-pools from individual sample-genotype support (and excludes `partial_subset`
-rows from best-of-haplotype deconvolution in `spanning_pmhc_set`), surfaces
-upstream MHC restriction provenance (`is_predicted_restriction`,
-`restriction_evidence`, and `mhc_restriction_evidence_code`) while
-re-deconvolving predictor-inferred IEDB restrictions with Tsarina's own
-predictor (and offering `--exclude-predicted-restriction` on `tsarina hits`),
-plus non-human bulk proteomics catalogs accessible separately from MHC elution via
+and full multi-modality packages). It provides `mhc_allele_set_completeness`
+and `mhc_typing_resolution`, natively downgrading `pooled_or_over_diploid` cohort
+pools from individual sample-genotype support (while `spanning_pmhc_set` also
+excludes `partial_subset` rows from best-of-haplotype deconvolution), natively
+gating upstream predictor-inferred IEDB restrictions (`is_predicted_restriction`,
+`restriction_evidence`, and `mhc_restriction_evidence_code`) so Tsarina can
+re-deconvolve them with its own predictor (with `--exclude-predicted-restriction`
+on `tsarina hits`), and surfacing structured arm-condition and antigen-expression
+provenance (`hitlist.perturbation_schema`, plus native observation-level
+`OBSERVATION_ARM_LINKAGE_COLUMNS` in Hitlist `>=2.155.0`), as well as non-human
+bulk proteomics catalogs accessible separately from MHC elution via
 `nonhuman_bulk_proteomics_catalog()` and `load_species_bulk_proteomics()`. Pass
 a verified package path via
 `--evidence-package <dir>` on `tsarina hits`, `tsarina personalize`, `tsarina panel`,
@@ -222,10 +269,14 @@ tsarina hits \
   --format refs
 ```
 
-Inspect healthy somatic tissue observations separately:
+Inspect healthy somatic tissue observations separately (excludes unprofiled
+arms and engineered-antigen artifacts by default; add `--include-engineered-ms`
+to inspect engineered rows):
 
 ```bash
 tsarina hits --gene PRAME --healthy-tissue
+tsarina hits --gene MAGEA4 --ms-condition-scope endogenous_only
+tsarina hits --gene MAGEA4 --healthy-tissue --include-engineered-ms
 ```
 
 The cached observations path preserves multi-gene attribution for shared

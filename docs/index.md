@@ -38,7 +38,8 @@ comparisons, source-resolved tissue maps, HLA coverage and cumulative MS evidenc
 ### [Data and evidence](data-and-evidence.md)
 
 Register IEDB and CEDAR exports, query peptide observations, and interpret
-their tissue context, HLA restrictions and prediction scores.
+their tissue context, MS arm-condition and antigen-expression provenance, HLA
+restrictions, and prediction scores.
 
 ## Target selection
 
@@ -97,12 +98,15 @@ classification, preflight checks, and the evidence model.
 ### Cancer-testis antigens (human, mouse, and dog)
 
 CTAs are normally restricted to reproductive tissues but reactivated in tumors.
-OncoRef supplies current protein-level selection decisions across evaluated
-human (322 CTAs), mouse (8 CTAs), and dog (118 CTAs) catalogs, 4-way
-biological sex-restricted eligibility (`CTA-M`/`F`/`MF`/`P` and `RA-*-only`,
-`--sex female|male`), clinical organ/epitope clearance, 1-mm near-self metrics,
-and historical HPA-derived restriction axes. Tsarina adds tumor prevalence,
-public-MS safety evidence (including sex-specific reproductive flags),
+OncoRef's unified `oncoref.antigens` catalog supplies current protein-level
+selection decisions across evaluated human, mouse, and dog (`canis_familiaris`)
+catalogs, biological origin codes (`CTA_ORIGIN_CODES`, `CTA_origin_summary()`),
+pediatric and sensory/CNS micro-niche cautions (`CTA_pediatric_cautions()`,
+`CTA_sensory_niche_cautions()`), 4-way biological sex-restricted eligibility
+(`CTA-M`/`F`/`MF`/`P` and `RA-*-only`, `--sex female|male`), clinical
+organ/epitope clearance, AA21-aware 1-mm near-self metrics, and historical
+HPA-derived restriction axes. Tsarina adds tumor prevalence, public-MS safety
+and arm-condition evidence (including sex-specific reproductive flags),
 canonical-transcript peptide enumeration, and MHC scoring.
 
 ### Curated cancer fusions
@@ -134,7 +138,7 @@ sequencing.
 | [Ecosystem & Python API](ecosystem-and-api.md) | Stack ownership (`oncoref`, `hitlist`, `pyensembl`, `orfdata`, `mhcgnomes`, predictors), CLI map, and Python quickstart |
 | [Personalized target selection](personalized-targets.md) | Patient inputs, sex eligibility, fusions, mouse CTAs, output columns, and ranking |
 | [CTA panel design](panel-design.md) | Automatic CTA selection, safety gates, evidence tiers, HLA panels, and coverage |
-| [Data and evidence](data-and-evidence.md) | Dataset setup, source classification, Cys MS-detectability caveats, scoring, and naming |
+| [Data and evidence](data-and-evidence.md) | Dataset setup, source classification, MS arm-condition gating, Cys MS-detectability caveats, scoring, and naming |
 | [CTA ownership and downstream evidence](curation.md) | The oncoref/Tsarina boundary, API behavior, and definition updates |
 
 For the current command-line surface, use:
