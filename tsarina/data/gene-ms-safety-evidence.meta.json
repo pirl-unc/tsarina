@@ -1,11 +1,11 @@
 {
   "corpus": {
     "evidence_backend": "hitlist_observations",
-    "hitlist_version": "2.27.0",
-    "mhcgnomes_version": "3.70.4",
-    "observation_peptides": 1748738,
-    "observation_rows": 6088566,
-    "observations_artifact_version": 10,
+    "hitlist_version": "2.149.0",
+    "mhcgnomes_version": "3.106.0",
+    "observation_peptides": 1815020,
+    "observation_rows": 6827588,
+    "observations_artifact_version": 11,
     "raw_exports": {
       "cedar": {
         "size": 6945931753
@@ -16,36 +16,36 @@
     }
   },
   "counts": {
-    "candidate_genes": 573,
-    "candidate_genes_observed": 467,
-    "candidate_genes_with_reference_peptides": 573,
-    "genes_searched": 802,
-    "member_genes": 354,
-    "member_genes_observed": 304,
-    "member_genes_with_reference_peptides": 354,
+    "candidate_genes": 589,
+    "candidate_genes_observed": 481,
+    "candidate_genes_with_reference_peptides": 589,
+    "genes_searched": 819,
+    "member_genes": 371,
+    "member_genes_observed": 321,
+    "member_genes_with_reference_peptides": 371,
     "member_ms_restriction": {
-      "CANCER_ONLY": 109,
-      "EXPECTED_TISSUE": 7,
-      "RECURRENT_HEALTHY": 79,
-      "SINGLETON_HEALTHY": 72,
-      "UNCLASSIFIED_MS": 37
+      "CANCER_ONLY": 128,
+      "EXPECTED_TISSUE": 8,
+      "RECURRENT_HEALTHY": 74,
+      "SINGLETON_HEALTHY": 68,
+      "UNCLASSIFIED_MS": 43
     },
-    "non_member_genes_observed": 392,
-    "peptides_observed": 4965,
-    "reference_peptides_searched": 1034060
+    "non_member_genes_observed": 390,
+    "peptides_observed": 5045,
+    "reference_peptides_searched": 1044258
   },
   "cta_selection_policy_ids": [
-    "oncoref.target-selection.2026-11-26.2"
+    "oncoref.target-selection.2026-12-08.2"
   ],
   "cta_selection_reference_ids": [
     "homo_sapiens:GRCh38:Ensembl:115"
   ],
   "cta_selection_release_ready": false,
   "cta_selection_source_snapshot_ids": [
-    "sha256:7ed9c9e7b140e4dc736f4f12a2228233eb8b14db52f89b40569f82834e5f193c"
+    "sha256:2fdce194f7cb5e27559b2f311d6be7d3ab1638cfdd082fa39afb864ced9eacbc"
   ],
   "mhc_class": "I",
   "mhc_species": "Homo sapiens",
-  "oncoref_version": "1.55.0",
+  "oncoref_version": "1.67.18",
   "sequence_ensembl_release": 112
 }
