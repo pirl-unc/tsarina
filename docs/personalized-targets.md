@@ -26,7 +26,7 @@ whole-exome discovery of private neoantigens.
 | Mutations | No | Supported labels such as `KRAS G12D` | Adds host-exclusive mutation-spanning shared neoantigens |
 | Fusions (`--fusion` / `--fusions`) | No | Inline `LABEL:NTERM\|CTERM` or CSV/TSV/JSON breakpoints | Adds host-exclusive junction-spanning fusion neoantigens |
 | Viruses | No | Keys such as `hpv16` or `ebv` | Adds host-exclusive peptides from the corresponding viral proteome |
-| IEDB/CEDAR data | Recommended | Fetched or registered dataset / `EvidenceStore` package | Adds public cancer, somatic, and sex-reproductive MS evidence |
+| IEDB/CEDAR data | Recommended | Fetched or registered dataset / `EvidenceStore` package (+ optional `--ms-condition-scope`) | Adds public cancer, somatic, sex-reproductive, and arm-condition MS evidence |
 
 On the command line, `--hla` and `--cta` accept comma- and/or space-separated
 entries, quoted or not (`--hla HLA-A*02:01 HLA-B*07:02` works as well as
@@ -144,12 +144,14 @@ allele.
 | `flag_reason` | Why OncoRef does not admit this gene to the current CTA set, for `cta_flagged` rows only |
 | `unsafe_near_self_1mm_pct` | Percentage of exact-unique 9-mers within 1 aa of OncoRef's `Unsafe` proteome (CTA rows) |
 | `clinical_cleared_epitope` | `True` when the peptide matches an OncoRef clinically cleared epitope (e.g. `CTAG2` `SLLMWITQC`, `MAGEA4` `GVYDGREHTV`, `PRAME` `SLLQHLIGL`) |
-| `cta_safety_note` | Concise OncoRef CTA caveat (`nuclear_rna_caution`, unverified epitope outside epitope-scoped clearance, or `>=40%` 1-mm near-self overlap) |
-| `near_self_1mm_count`, `near_self_1mm_genes`, `near_self_1mm_peptides` | Optional per-peptide 1-aa Hamming near-self matches when `--screen-near-self` or `--max-near-self-1mm` is enabled |
+| `cta_safety_note` | Concise OncoRef CTA caveat (`nuclear_rna_caution`, unverified epitope outside epitope-scoped clearance, sensory/CNS micro-niche caution such as `DBX1`/`ADAD1`/canine `TECTA`, pediatric developmental-window caution such as `AMELX`/canine `LIN28A`, or `>=40%` 1-mm near-self overlap) |
+| `near_self_1mm_count`, `near_self_1mm_genes`, `near_self_1mm_peptides` | Optional per-peptide AA21-aware 1-aa Hamming near-self matches when `--screen-near-self` or `--max-near-self-1mm` is enabled |
 | `ms_hit_count` | Number of aggregated public MS observations |
 | `ms_alleles`, `ms_allele_count` | Observed HLA restrictions and their count |
 | `ms_in_cancer` | Whether public cancer MS evidence exists |
 | `ms_in_healthy_tissue` | Whether disallowed healthy-tissue MS evidence exists |
+| `n_endogenous_observations`, `n_engineered_antigen_observations`, `n_unperturbed_control_observations`, `n_perturbed_arm_observations` | Observation counts split by antigen-expression mode and Hitlist arm-perturbation / unperturbed-control status |
+| `ms_intervention_types`, `has_perturbed_arm_evidence`, `has_only_perturbed_or_engineered_ms`, `ms_in_activated_apc`, `ms_in_adjacent_to_tumor` | Arm-level perturbation provenance and activated-APC / tumor-adjacent source flags |
 | `best_allele` | Supplied patient allele with the best predicted presentation |
 | `presentation_percentile` | Best presentation percentile; lower is better |
 | `presentation_score` | Presentation score from the selected predictor |
@@ -262,6 +264,10 @@ Use `HOTSPOT_MUTATIONS` for the executable list rather than parsing this table.
 - Change peptide lengths with `--lengths`.
 - Select another supported predictor with `--predictor`. Tier thresholds are
   calibrated to MHCflurry, so interpret other predictors cautiously.
+- Filter public MS observations by Hitlist arm-condition and antigen-expression
+  provenance with `--ms-condition-scope {all,endogenous_only,exclude_perturbed,unperturbed_control_only}`
+  (default `all`, recording the chosen scope in `df.attrs["ms_condition_scope"]`;
+  explicitly unprofiled arms are always excluded).
 - Retain healthy-tissue observations only for investigation with
   `--no-enforce-tumor-specificity`.
 - Relax viral human exclusivity only for investigation with

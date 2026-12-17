@@ -50,9 +50,11 @@ rank, `tumor_prevalence_panel_score`, combines:
 These OncoRef HPA v25.1 cancer prevalence features establish the scan order.
 Live public-MS support and safety are recalculated from the current
 observations index in a later stage. Long-format panel outputs also attach
-OncoRef CTA safety caveats (`unsafe_near_self_1mm_pct`,
-`clinical_cleared_epitope`, `cta_safety_note`) and support optional per-peptide
-1-aa Hamming near-self screening (`--screen-near-self`, `--max-near-self-1mm`,
+OncoRef 1.67+ CTA safety caveats (`unsafe_near_self_1mm_pct`,
+`clinical_cleared_epitope`, `cta_safety_note` — covering nuclear RNA,
+epitope-scoped clearance, pediatric, sensory/CNS micro-niche, and high near-self
+overlap) and support optional per-peptide AA21-aware 1-aa Hamming near-self
+screening (`--screen-near-self`, `--max-near-self-1mm`,
 `--near-self-background Unsafe|Unsafe|Other`).
 
 Change the initial ranking with:
@@ -112,9 +114,13 @@ This prevents paralogs from consuming multiple automatic panel slots.
 ### 4. Add MS evidence and score HLA presentation
 
 For each candidate batch, Tsarina queries the current hitlist observations
-index. It separates monoallelic, sample-allele/deconvolved, unrestricted, and
-prediction-only evidence, then applies an evidence-specific presentation
-percentile cutoff.
+index under `--ms-condition-scope` (default `endogenous_only`, excluding
+explicitly unprofiled arms and `exogenous_pulsed`, `overexpressed_transgene`,
+and `minigene` observations). It separates monoallelic, sample-allele/deconvolved,
+unrestricted, and prediction-only evidence, then applies an evidence-specific
+presentation percentile cutoff. Long-format panel rows include
+`ms_intervention_types`, `ms_perturbed_hit_count`, and
+`ms_engineered_hit_count`, and `panel_summary()` records `ms_condition_scope`.
 
 Within each CTA × HLA cell, candidates are ordered by MS source count, MS hit
 count, prediction percentile, and deterministic tie-breakers.
@@ -307,6 +313,10 @@ clinical-grade population-genetics analysis.
 - `--proteoform-labels {symbol,members}` chooses how identical-protein groups
   are labeled in the output (default `symbol`; see
   [Enumerate and group peptides](#3-enumerate-and-group-peptides)).
+- `--ms-condition-scope {all,endogenous_only,exclude_perturbed,unperturbed_control_only}`
+  controls Hitlist arm-condition and antigen-expression gating (default
+  `endogenous_only`; see
+  [MS arm conditions and antigen-expression provenance](data-and-evidence.md#ms-arm-conditions-and-antigen-expression-provenance)).
 
 ### Prediction
 

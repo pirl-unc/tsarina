@@ -28,8 +28,8 @@ PIRL / OpenVax stack.
 
 | Package | Role in the stack | What Tsarina reads from it |
 |---|---|---|
-| [oncoref](https://github.com/pirl-unc/oncoref) | Single authority for gene-level cancer specificity | Evaluated human, mouse & dog `CTA_selection`, 4-way sex-restricted eligibility (`CTA-M`/`F`/`MF`/`P` & `RA-*-only`), clinical clearance, 1-mm near-self coverage, proteoform groups, 188 curated cancer fusions, TCGA/HPA/GLOBOCAN burden |
-| [hitlist](https://github.com/pirl-unc/hitlist) | Public immunopeptidomics MS curation & indexing | Explicit per-assay loaders (`load_mhc_elution`, `load_mhc_binding`, `load_other_mhc_assays`, `load_bulk_proteomics`, `load_all_evidence(..., modalities=..., attach_genes=...)`), verified packages (`verify_package`), canonical organ/vital-organ & sex-reproductive taxonomy, restriction-aware attribution (`attribute_peptides`), `mhc_allele_set_completeness` & `mhc_typing_resolution` quality gating, MS equivalence sets & NGLY1/PTM dispositions, non-human bulk proteomics catalogs, endogenous vs. engineered antigen provenance, CEDAR MS mutation claims, and isobaric-I/L-aware `find_mutant_ligands` |
+| [oncoref](https://github.com/pirl-unc/oncoref) | Single authority for gene-level cancer specificity | Unified cross-species `oncoref.antigens` catalog (`human`, `mouse`, `dog`/`canis_familiaris`) with biological origin codes (`CTA_ORIGIN_CODES`), pediatric & sensory/CNS micro-niche cautions, 4-way sex-restricted eligibility (`CTA-M`/`F`/`MF`/`P` & `RA-*-only`), clinical clearance, AA21-aware 1-mm near-self coverage, proteoform groups, 188 curated cancer fusions, TCGA/HPA/GLOBOCAN burden |
+| [hitlist](https://github.com/pirl-unc/hitlist) | Public immunopeptidomics MS curation & indexing | Explicit per-assay loaders (`load_mhc_elution`, `load_mhc_binding`, `load_other_mhc_assays`, `load_bulk_proteomics`, `load_all_evidence(..., modalities=..., attach_genes=...)`), verified packages (`verify_package`), canonical organ/vital-organ & sex-reproductive taxonomy, restriction-aware attribution (`attribute_peptides`), `mhc_allele_set_completeness` & `mhc_typing_resolution` quality gating, MS equivalence sets & NGLY1/PTM dispositions, non-human bulk proteomics catalogs, arm-level perturbation/control/profiling provenance (`hitlist>=2.150.0`, native `OBSERVATION_ARM_LINKAGE_COLUMNS` in `>=2.155.0`), endogenous vs. engineered antigen gating, CEDAR MS mutation claims, and isobaric-I/L-aware `find_mutant_ligands` |
 | [pyensembl](https://github.com/openvax/pyensembl) | Ensembl reference proteomes & species registry | Human (Ensembl 112), mouse (Ensembl 115), and dog (Ensembl 98, CanFam3.1) coding sequences for peptide enumeration and self-proteome exclusivity screening |
 | [orfdata](https://github.com/openvax/orfdata) *(optional)* | Viral ORF & GDC reference collections | Three offline IARC GDC oncogenic viral subsets (`cancer-associated` 37, `cancer-causing` 20, `cancer-integrated-driver` 15) and spliced RefSeq viral CDSs (e.g. HPV16 `E1^E4`, `E6*`) |
 | [mhcgnomes](https://github.com/openvax/mhcgnomes) | MHC nomenclature & ontology | Canonical parsing of HLA, H-2, and DLA alleles, serotypes, donor sets, and species validation |
@@ -40,14 +40,14 @@ PIRL / OpenVax stack.
 
 | Command | Purpose |
 |---|---|
-| `tsarina status` | Read-only check of package versions, OncoRef policy, Hitlist index/EvidenceStore, Ensembl caches, and MHCflurry weights |
+| `tsarina status` | Read-only check of package versions, OncoRef policy, bundled MS overlay freshness & `condition_policy`, Hitlist index/EvidenceStore, Ensembl caches, and MHCflurry weights |
 | `tsarina catalog {ctas,panels,mutations,fusions,viruses}` | Browse built-in CTA (human/mouse/dog, optional `--sex`), HLA panel, hotspot mutation, OncoRef fusion, and viral catalogs |
 | `tsarina data {available,list,fetch,preflight,register,info,path,remove}` | Manage IEDB, CEDAR, viral proteomes, and mirrored datasets (`--grouped` / `--category` supported on `available`) |
 | `tsarina build mhc-bundle` | Build or refresh the local Hitlist MHC bundle index (alias: `observations`) |
-| `tsarina personalize` | Prioritize CTA, fusion, mutant, and viral pMHCs for one patient (human, mouse, or dog, optional `--sex`) |
-| `tsarina hits` | Inspect public MS hits (with restriction-evidence provenance and `--exclude-predicted-restriction`) or `--healthy-tissue` safety screens for a gene or UniProt ID |
-| `tsarina panel` | Build a CTA × HLA pMHC matrix with evidence tiers, MS safety flags, and population coverage |
-| `tsarina vaccine` / `tsarina vaccine-report` | Design a shared CTA vaccine construct and render an interactive report website |
+| `tsarina personalize` | Prioritize CTA, fusion, mutant, and viral pMHCs for one patient (human, mouse, or dog, optional `--sex` and `--ms-condition-scope`) |
+| `tsarina hits` | Inspect public MS hits (with restriction-evidence provenance, `--ms-condition-scope`, and `--exclude-predicted-restriction`) or `--healthy-tissue` safety screens (with optional `--include-engineered-ms`) for a gene or UniProt ID |
+| `tsarina panel` | Build a CTA × HLA pMHC matrix with evidence tiers, MS safety flags, `--ms-condition-scope` (default `endogenous_only`), and population coverage |
+| `tsarina vaccine` / `tsarina vaccine-report` | Design a shared CTA vaccine construct (with `--ms-condition-scope`, default `endogenous_only`, and condition-rejection audit in `report.md`) and render an interactive report website |
 
 ## Python API map
 
@@ -68,12 +68,14 @@ gene-set helpers, most workflows only need the functions grouped below.
 
 | Entry point | Purpose |
 |---|---|
-| `CTA_selection(category=..., species=..., sex_code=..., ectopic_only=..., replicated_only=..., host_context=..., filter_host=...)` | Current OncoRef CTA catalog across evaluated `human`, `mouse`, and `dog`, with 4-way `sex_code`, ectopic/replicated filters, and `HostContext` assessment/filtering |
+| `CTA_selection(category=..., species=..., sex_code=..., ectopic_only=..., replicated_only=..., origin=..., exclude_origin=..., include_annotations=..., host_context=..., filter_host=...)` | Current unified `oncoref.antigens` CTA catalog across evaluated `human`, `mouse`, and `dog` (`canis_familiaris`), with biological origin filtering, pediatric/sensory cautions, 4-way `sex_code`, ectopic/replicated filters, and `HostContext` assessment/filtering |
+| `CTA_ORIGIN_CODES` / `CTA_origin_summary(species=...)` | Canonical OncoRef biological-origin vocabulary and per-species origin counts |
+| `CTA_pediatric_cautions(species=...)` / `CTA_sensory_niche_cautions(species=...)` | Curated OncoRef pediatric developmental-window and sensory/CNS micro-niche safety cautions across `human`, `mouse`, and `dog` |
 | `CTA_selection_coverage(species=...)` | Species readiness (`evaluated`), anatomy, category counts, and 4-way `sex_restricted_counts` |
 | `CTA_sex_restricted_antigens(sex=..., eligibility=..., sex_code=..., species=...)` | 4-way biological sex eligibility (`all_adult` or `sex_organ_only`) and `CTA-M`/`F`/`MF`/`P` + `RA-*-only` filtering for `human`, `mouse`, and `dog` |
 | `CTA_sex_eligible_gene_names(...)` / `CTA_sex_eligible_gene_ids(...)` | Eligible gene symbols or Ensembl IDs for a given `sex`, `eligibility`, `sex_code`, and `species` |
 | `HostContext` / `build_host_context(...)` / `host_compartments(species=...)` / `SEX_RESTRICTION_CODES` | Composable OncoRef host-compartment protection (`pregnant`, `lactating`, `protect_tissues`, `accept_loss_tissues`, `absent_tissues`, `allow_incomplete_scope`) and canonical per-species compartment discovery |
-| `annotate_cta_safety_caveats(...)` / `screen_near_self_1mm(...)` / `annotate_near_self_1mm(...)` | OncoRef 1.55+ CTA safety caveats and 1-aa Hamming near-self screening against OncoRef `Unsafe` / `Unsafe\|Other` |
+| `annotate_cta_safety_caveats(...)` / `screen_near_self_1mm(...)` / `annotate_near_self_1mm(...)` | OncoRef 1.67+ CTA safety caveats (nuclear RNA, epitope-scoped clearance, pediatric, sensory/CNS micro-niche, and high near-self overlap) and AA21-aware (including selenocysteine `U`) 1-aa Hamming near-self screening against OncoRef `Unsafe` / `Unsafe\|Other` |
 | `cancer_fusions(...)` / `fusion_junction_peptides(...)` | Filter OncoRef's 188 curated cancer fusions and enumerate host-exclusive breakpoint-spanning peptides |
 | `HOTSPOT_MUTATIONS` / `mutant_peptides(...)` / `discover_mutant_ligands(...)` | Curated driver hotspot mutations, host-exclusive mutant-spanning peptides, and Hitlist 2.49+ 1-aa recurrent mutant MS ligand discovery (with WT counterpart MS stats, CEDAR mutation claims, and endogenous vs. engineered provenance) |
 | `viral_peptides(...)` / `orfdata_viral_subsets()` / `orfdata_viral_peptides(...)` | Built-in UniProt oncogenic viruses and optional `orfdata` IARC GDC viral subsets / RefSeq viral ORFs |
@@ -83,7 +85,8 @@ gene-set helpers, most workflows only need the functions grouped below.
 
 | Entry point | Purpose |
 |---|---|
-| `attribute_ms_evidence(...)` / `summarize_ms_attribution(...)` | Separate exact requested-MHC, donor-set ambiguous, predicted-restriction, and coarse MS observations |
+| `attribute_ms_evidence(...)` / `summarize_ms_attribution(...)` | Separate exact requested-MHC, donor-set ambiguous, predicted-restriction, and coarse MS observations, with `condition_scope` gating and arm-condition provenance summaries |
+| `enrich_ms_conditions(...)` / `filter_ms_conditions(...)` / `VALID_CONDITION_SCOPES` | Attach and filter Hitlist 2.150.0+ / 2.155.0+ arm-level perturbation, control-role, profiling, and antigen-expression provenance (`all`, `endogenous_only`, `exclude_perturbed`, `unperturbed_control_only`) |
 | `annotate_ms_detectability(df)` | Flag zero-MS cysteine / C-terminal Cys ligands (e.g. NY-ESO-1 `SLLMWITQC`) without altering tiers |
 | `score_presentation(...)` / `score_affinity(...)` | MHCflurry / NetMHCpan presentation and affinity scoring via `mhctools` / `topiary` |
 | `resolve_species_context(...)` / `allele_prediction_capability(...)` | Species-aware Ensembl release defaults and predictor capability checks |

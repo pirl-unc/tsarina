@@ -6,30 +6,38 @@ with target-selection evidence, but never maintains a second CTA universe.
 
 ## Current selection and historical evidence
 
-Tsarina 1.59 requires Python >=3.11, OncoRef >=1.55.0 and Hitlist >=2.15.0.
-Default human membership is the `CTA` category from OncoRef's rebuilt
-set-based target catalog (`oncoref.target_selection.results()`), enriched with
-canonical gene identities from `oncoref.gene_identity_catalog()`. This
-protein-level policy owns entity identities, member genes, categories,
-`cta_tier` classifications, 4-way sex-restriction codes (`CTA-M`, `CTA-F`,
+Tsarina requires Python >=3.11, OncoRef >=1.67.17 and Hitlist >=2.150.0.
+Default human, mouse, and canine (`canis_familiaris`) membership reads
+OncoRef's unified cross-species `oncoref.antigens` catalog (policy
+`oncoref.target-selection.*`), enriched with canonical gene identities from
+`oncoref.gene_identity_catalog()`. This protein-level policy owns entity
+identities, member genes, categories, `cta_tier` classifications, biological
+origin codes (`CTA_ORIGIN_CODES`, `CTA_origin_summary()`), pediatric and
+sensory/CNS micro-niche safety cautions (`CTA_pediatric_cautions()`,
+`CTA_sensory_niche_cautions()`), 4-way sex-restriction codes (`CTA-M`, `CTA-F`,
 `CTA-MF`, `CTA-P`, `RA-*-only`), nuclear snRNA-seq caution, clinical
-organ/epitope clearance, 1-mm near-self coverage, assessment status, evidence
-flags and policy/reference/source receipts. Tsarina does not reproduce its
-biological thresholds.
+organ/epitope clearance, AA21-aware 1-mm near-self coverage, assessment status,
+evidence flags and policy/reference/source receipts. Tsarina does not reproduce
+its biological thresholds.
 
 ```python
 from tsarina import (
+    CTA_ORIGIN_CODES,
     CTA_by_tier,
     CTA_cancer_antigen_gene_ids,
     CTA_evidence,
     CTA_gene_ids,
     CTA_hpa_evidence,
+    CTA_origin_summary,
+    CTA_pediatric_cautions,
     CTA_reproductive_antigen_gene_ids,
     CTA_selection,
+    CTA_sensory_niche_cautions,
     CTA_target_candidate_gene_ids,
 )
 
-selected = CTA_selection(category="CTA")  # Normalized OncoRef target_selection decisions.
+selected = CTA_selection(category="CTA")  # Normalized oncoref.antigens decisions.
+germline = CTA_selection(category="CTA", origin="germline")
 assert CTA_gene_ids() == {g for members in selected.gene_ids for g in members}
 core_ctas = CTA_by_tier("core")           # core / core_with_extended_exposure / extended_only
 evidence = CTA_evidence()                 # One row per current member gene.
@@ -80,6 +88,8 @@ the upstream decision (including `selection_cta_tier`,
 `selection_clinical_clearance_scope`, `selection_clinical_cleared_organs`,
 `selection_clinical_cleared_epitopes`, `selection_clinical_hla_alleles`,
 `selection_clinical_cleared_transcripts`, `selection_clinical_unverified_isoforms`,
+`selection_pediatric_caution`, `selection_pediatric_caution_niche`,
+`selection_niche_caution`, `selection_niche_caution_compartment`,
 `selection_exact_unique_9mers`, `selection_safe_2mm_9mers`, and
 `selection_unsafe_near_self_1mm_pct`);
 `is_current_cta` is true only for category `CTA`. Current member identities
@@ -97,8 +107,8 @@ category from an older release is still handled as unassigned, never as
 `CTA_unfiltered_gene_ids/names()` returns the complete current decision
 universe. `CTA_filtered_gene_ids/names()` is a compatibility name for current
 CTA membership. Protein groups come from the current selected entities.
-Non-human `CTA_selection(species=...)` queries delegate to
-`oncoref.cta_selection.results()`.
+Non-human `CTA_selection(species=...)` queries also read the unified
+`oncoref.antigens` catalog (supporting `mouse`, `dog`, and `canis_familiaris`).
 
 Historical testis/placental/relaxed-reproductive, never-expressed and clinical
 helpers remain explicit `oncoref.cta` compatibility views. Historical flags
@@ -160,7 +170,10 @@ ms_pmids
 It contains no symbol, membership flag, specificity action, HPA restriction
 field, or proteoform definition. Tsarina left-joins these columns onto the
 oncoref evidence frame. Therefore, an overlay row for a non-CTA gene cannot
-enter the CTA universe.
+enter the CTA universe. Its sidecar `data/gene-ms-safety-evidence.meta.json`
+records the active OncoRef policy/snapshot receipts, Hitlist corpus details,
+and `condition_policy` (`"exclude_unprofiled_and_engineered_antigen"`), which
+`tsarina status` reports directly.
 
 HPA cancer RNA and IHC prevalence tables are delegated directly to
 `oncoref.hpa_cancer_rna_prevalence()` and `oncoref.hpa_cancer_ihc_prevalence()`

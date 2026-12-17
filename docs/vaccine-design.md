@@ -55,20 +55,14 @@ separately from the actual sequence-reference release and digest; all coding
 genes outside the selected member set remain in the specificity background.
 See [CTA selection and background](curation.md).
 
-Tsarina requires Python >=3.11, OncoRef >=1.43.0 and Hitlist >=2.1.22.
-PirlyGenes 6.1.0 and Vaxrank 3.48.3 cap OncoRef at 1.24.0, so use a separate
-environment until
-[coordinated validation](https://github.com/pirl-unc/pirlygenes/issues/658)
-permits the current release. OncoRef's
-genome-scope expression calculation can need complete per-sample matrices;
-`--auto-fetch` permits their download. Missing references fail explicitly.
+Tsarina requires Python >=3.11, OncoRef >=1.67.17 and Hitlist >=2.150.0.
+OncoRef's genome-scope expression calculation can need complete per-sample
+matrices; `--auto-fetch` permits their download. Missing references fail
+explicitly.
 
-Live vaccine design also requires **Hitlist >=1.64.7**, including the merged
-correctness fixes [#637](https://github.com/pirl-unc/hitlist/pull/637) and
-performance/default-CTA changes [#641](https://github.com/pirl-unc/hitlist/pull/641).
-The command checks the version of the actually imported code. Both that
-version and installed distribution metadata are recorded; Hitlist owns the
-freshness/rebuild check for observation and mapping artifacts.
+Live vaccine design checks the version of the actually imported Hitlist code
+and records both that version and installed distribution metadata; Hitlist owns
+the freshness/rebuild check for observation and mapping artifacts.
 
 ## Selection and expression units
 
@@ -196,6 +190,18 @@ historical designs under `strict/` and `loose/`.
    Hitlist's nonbinding flag alone is insufficient ([#644](https://github.com/pirl-unc/hitlist/issues/644)).
    Curated MS-only supplements may have blank methods; supplied data with blank
    methods must declare `assay_modality=mass_spectrometry`.
+   Arm-condition and antigen-expression gating defaults to
+   `--ms-condition-scope endogenous_only` (`VaccineConfig.ms_condition_scope`),
+   excluding explicitly unprofiled arms (`unprofiled_arm`) and engineered
+   antigen rows (`exogenous_pulsed_antigen`, `overexpressed_transgene_antigen`,
+   `minigene_antigen`, or `engineered_antigen`) — plus `perturbed_ms_arm` /
+   `not_verified_unperturbed_control` under stricter scopes — with every
+   dropped observation logged in `rejected_ms_observations.csv` and summarized
+   under `MS condition scope` in `report.md`. Full-protein MS maps
+   (`protein_ms_map.csv`, `full_protein_ms_observations.csv`) preserve
+   arm-condition provenance (`intervention_type`, `is_control_arm`,
+   `control_role`, `arm_profiled`, `antigen_expression_mode`,
+   `is_engineered_antigen`, `is_perturbed_arm`, `is_unperturbed_control_arm`).
    Default presentation mode uses monoallelic percentile <=2, sample/deconvolved
    <=1 and unrestricted peptide MS plus prediction <=0.5. Sample-affinity mode
    instead accepts every typed sample panel allele with affinity below
