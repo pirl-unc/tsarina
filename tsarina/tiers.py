@@ -43,7 +43,6 @@ confidence value for target selection.
 from __future__ import annotations
 
 import pandas as pd
-from oncoref.cta import synthesize_restriction as _hpa_synthesize_restriction
 from oncoref.cta_tissues import SAFETY_TISSUE_GROUPS as SAFETY_TISSUE_GROUPS
 
 # ── Constants ──────────────────────────────────────────────────────────────
@@ -124,6 +123,8 @@ def synthesize_restriction(row: pd.Series) -> tuple[str, str]:
     Returns (restriction, restriction_confidence). The tissue scope always
     comes from oncoref. Without MS evidence, both values are upstream results.
     """
+    from oncoref.cta import synthesize_restriction as _hpa_synthesize_restriction
+
     tissue, hpa_confidence = _hpa_synthesize_restriction(row)
     ms_r = str(row.get("ms_restriction", "") or "")
     if ms_r in ("NO_MS_DATA", "NO_DATA", ""):

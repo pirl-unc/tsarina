@@ -19,6 +19,35 @@ def _json_value(value):
     return value
 
 
+_CONDITION_REJECTION_REASONS: frozenset[str] = frozenset(
+    {
+        "unprofiled_arm",
+        "exogenous_pulsed_antigen",
+        "overexpressed_transgene_antigen",
+        "minigene_antigen",
+        "engineered_antigen",
+        "perturbed_ms_arm",
+        "not_verified_unperturbed_control",
+    }
+)
+
+
+def _condition_rejection_summary(result) -> str:
+    rejected = result.get("source_tables", {}).get("rejected_ms_observations")
+    if not isinstance(rejected, pd.DataFrame) or rejected.empty:
+        return "0 condition-rejected observations"
+    if "rejection_reason" not in rejected.columns:
+        return "0 condition-rejected observations"
+    reasons = rejected["rejection_reason"].astype("string").fillna("").str.strip()
+    cond = reasons[reasons.isin(_CONDITION_REJECTION_REASONS)]
+    if cond.empty:
+        return "0 condition-rejected observations"
+    counts = ", ".join(
+        f"{reason}={int(n)}" for reason, n in cond.value_counts().sort_index().items()
+    )
+    return f"{len(cond)} condition-rejected observation(s): {counts}"
+
+
 def _fasta(path, label, sequence):
     path.write_text(
         f">{label}\n" + "\n".join(sequence[i : i + 80] for i in range(0, len(sequence), 80)) + "\n"
@@ -133,6 +162,8 @@ def write_vaccine_report(result, output_dir):
         f"MS evidence source: **{result['provenance']['ms_input_kind'].replace('_', ' ')}**. Observation hashes and any supplied source snapshots/provenance are in `manifest.json` and the copied source tables.",
         "",
         "MS modality and positive detection are established through Hitlist's assay classifier (positive MS assay method/outcome or curated MS-only supplementary source). Explicit non-MS, binding, negative, conflicting and unknown/unestablished outcome records are excluded; `rejected_ms_observations.csv` preserves the source rows and reasons. Nonbinding is not equivalent to MS (Hitlist #644).",
+        "",
+        f'MS condition scope: **{result["config"].get("ms_condition_scope", "endogenous_only")}**. Explicitly unprofiled curated arms (`arm_profiled == "false"`) are always excluded; engineered/exogenous antigen introductions (`exogenous_pulsed`, `overexpressed_transgene`, `minigene`) and perturbed arms are gated per the configured scope, with all excluded rows and reasons preserved in `rejected_ms_observations.csv` ({_condition_rejection_summary(result)}). Arm-condition provenance (`antigen_expression_mode`, `intervention_type`, `is_control_arm`, `arm_condition_linkage`) is retained on `protein_ms_map.csv` and `ms_assignments.csv`.',
         "",
         f"MS support mode: **{result['config']['ms_support_mode']}**. Sample-affinity mode retains the exact observed peptide with every typed sample allele predicted below {result['config']['ms_affinity_nm']:g} nM; it does not require best-of-haplotype or presentation-percentile selection. Untyped sample support by panel prediction: {result['config']['allow_untyped_ms']}. Study-wide allele pools are not sample genotypes. `ms_assignments.csv`, when present, links each observation to its measured or predicted assignment; `hla_support_counts.csv` reports distinct retained peptide counts by allele and evidence tier. Presentation mode uses the tier-percentile policy below. Neither mode infers a nested unobserved peptide from a longer observed sequence.",
         "",
