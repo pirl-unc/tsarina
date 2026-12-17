@@ -57,6 +57,7 @@ def target_peptides(
     mhc_species: str | None = None,
     requested_alleles: list[str] | tuple[str, ...] | None = None,
     evidence_scope: str = "all",
+    condition_scope: str = "all",
     observations: pd.DataFrame | None = None,
     custom_targets: pd.DataFrame | None = None,
     host_proteins: dict[str, str] | list[str] | None = None,
@@ -214,6 +215,7 @@ def target_peptides(
                 mhc_species=ctx.mhc_species,
                 classify_source=classify_source or cancer_specific,
                 drop_binding_assays=True,
+                condition_scope=condition_scope,
             )
 
         if requested_alleles is not None or evidence_scope != "all" or observations is not None:
@@ -225,6 +227,7 @@ def target_peptides(
                 requested_alleles=requested_alleles,
                 species_context=ctx,
                 evidence_scope=evidence_scope,
+                condition_scope=condition_scope,
                 evidence_loaded=True,
             )
             summary = summarize_ms_attribution(attributed, group_cols=("peptide",))

@@ -117,6 +117,11 @@ if TYPE_CHECKING:
         cta_symbol_for_alias,
     )
     from .ms_attribution import attribute_ms_evidence, summarize_ms_attribution
+    from .ms_conditions import (
+        VALID_CONDITION_SCOPES,
+        enrich_ms_conditions,
+        filter_ms_conditions,
+    )
     from .ms_evidence import (
         annotate_ms_detectability,
         cta_healthy_tissue_ms_hits,
@@ -215,6 +220,7 @@ _LAZY = {
     "SAFETY_TISSUE_GROUPS": (".tiers", "SAFETY_TISSUE_GROUPS"),
     "SEX_RESTRICTION_CODES": (".cta_selection", "SEX_RESTRICTION_CODES"),
     "SpeciesContext": (".species", "SpeciesContext"),
+    "VALID_CONDITION_SCOPES": (".ms_conditions", "VALID_CONDITION_SCOPES"),
     "VITAL_TISSUE_MS_NAMES": (".tiers", "VITAL_TISSUE_MS_NAMES"),
     "VaccineConfig": (".vaccine_construct", "VaccineConfig"),
     "allele_prediction_capability": (".species", "allele_prediction_capability"),
@@ -229,7 +235,9 @@ _LAZY = {
     "cta_symbol_for_alias": (".gene_sets", "cta_symbol_for_alias"),
     "design_vaccine": (".vaccine", "design_vaccine"),
     "discover_mutant_ligands": (".mutations", "discover_mutant_ligands"),
+    "enrich_ms_conditions": (".ms_conditions", "enrich_ms_conditions"),
     "evidence_store_provenance": (".evidence_store", "evidence_store_provenance"),
+    "filter_ms_conditions": (".ms_conditions", "filter_ms_conditions"),
     "fusion_junction_peptides": (".fusions", "fusion_junction_peptides"),
     "get_panel": (".alleles", "get_panel"),
     "host_compartments": (".cta_selection", "host_compartments"),
@@ -288,6 +296,7 @@ __all__ = [
     "RNA_RESTRICTION_LEVELS",
     "SAFETY_TISSUE_GROUPS",
     "SEX_RESTRICTION_CODES",
+    "VALID_CONDITION_SCOPES",
     "VITAL_TISSUE_MS_NAMES",
     "CTA_by_axes",
     "CTA_by_tier",
@@ -342,7 +351,9 @@ __all__ = [
     "cta_symbol_for_alias",
     "design_vaccine",
     "discover_mutant_ligands",
+    "enrich_ms_conditions",
     "evidence_store_provenance",
+    "filter_ms_conditions",
     "fusion_junction_peptides",
     "get_panel",
     "host_compartments",

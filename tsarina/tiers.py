@@ -224,6 +224,9 @@ def aggregate_gene_ms_safety(
     classified_hits: pd.DataFrame,
     peptide_gene_map: pd.DataFrame,
     exclusive_peptide_gene_map: pd.DataFrame | None = None,
+    *,
+    exclude_engineered_antigen: bool = True,
+    exclude_unprofiled: bool = True,
 ) -> pd.DataFrame:
     """Aggregate per-peptide MS evidence to per-gene MS restriction.
 
@@ -238,12 +241,22 @@ def aggregate_gene_ms_safety(
     exclusive_peptide_gene_map
         Optional CTA-exclusive peptide-to-gene mapping. When supplied, adds
         strict CTA-exclusive MS count columns alongside the all-CTA counts.
+    exclude_engineered_antigen
+        When True (default), exclude engineered/exogenous antigen introductions
+        (``exogenous_pulsed``, ``overexpressed_transgene``, ``minigene``) before
+        computing safety tiers so synthetic pulsing or transgene overexpression
+        does not fabricate healthy-tissue expression or endogenous cancer support.
+    exclude_unprofiled
+        When True (default), exclude explicitly unprofiled curated arms
+        (``arm_profiled == "false"``; pirl-unc/hitlist#1294).
 
     Returns
     -------
     pd.DataFrame
         One row per gene with ms_restriction and metadata columns.
     """
+    from .ms_conditions import enrich_ms_conditions, filter_ms_conditions
+
     _MS_COLS = [
         "gene_name",
         "ms_restriction",
@@ -261,12 +274,43 @@ def aggregate_gene_ms_safety(
         "ms_healthy_reproductive_peptide_count",
         "ms_healthy_thymus_peptide_count",
         "ms_pmids",
+        "ms_excluded_engineered_peptide_count",
+        "ms_healthy_somatic_perturbed_peptide_count",
+        "ms_cancer_only_perturbed",
     ]
 
     if classified_hits.empty or peptide_gene_map.empty:
         return pd.DataFrame(columns=_MS_COLS)
 
-    merged = classified_hits.merge(peptide_gene_map[["peptide", "gene_name"]], on="peptide")
+    enriched_hits = enrich_ms_conditions(classified_hits)
+
+    # Track engineered peptides excluded per gene before applying the gate.
+    excluded_eng_per_gene: pd.Series | None = None
+    if exclude_engineered_antigen:
+        eng_mask = enriched_hits["is_engineered_antigen"].fillna(False).astype(bool)
+        if exclude_unprofiled:
+            eng_mask = eng_mask & ~enriched_hits["is_unprofiled_arm"].fillna(False).astype(bool)
+        if bool(eng_mask.any()):
+            eng_merged = enriched_hits.loc[eng_mask, ["peptide"]].merge(
+                peptide_gene_map[["peptide", "gene_name"]],
+                on="peptide",
+            )
+            if not eng_merged.empty:
+                excluded_eng_per_gene = (
+                    eng_merged.groupby("gene_name")["peptide"]
+                    .nunique()
+                    .rename("ms_excluded_engineered_peptide_count")
+                )
+
+    filtered_hits = filter_ms_conditions(
+        enriched_hits,
+        condition_scope="endogenous_only" if exclude_engineered_antigen else "all",
+        exclude_unprofiled=exclude_unprofiled,
+    )
+    if filtered_hits.empty:
+        return pd.DataFrame(columns=_MS_COLS)
+
+    merged = filtered_hits.merge(peptide_gene_map[["peptide", "gene_name"]], on="peptide")
     if merged.empty:
         return pd.DataFrame(columns=_MS_COLS)
 
@@ -295,6 +339,30 @@ def aggregate_gene_ms_safety(
     else:
         somatic_tissues_per_gene = None
 
+    # Healthy somatic hits from perturbed arms (retained for safety, surfaced as caveat).
+    perturbed_somatic_per_gene: pd.Series | None = None
+    if not healthy_somatic_rows.empty:
+        pert_hs = healthy_somatic_rows[
+            healthy_somatic_rows["is_perturbed_arm"].fillna(False).astype(bool)
+        ]
+        if not pert_hs.empty:
+            perturbed_somatic_per_gene = (
+                pert_hs.groupby("gene_name")["peptide"]
+                .nunique()
+                .rename("ms_healthy_somatic_perturbed_peptide_count")
+            )
+
+    # Flag genes whose cancer MS support comes exclusively from perturbed arms.
+    cancer_rows = merged[merged["src_cancer"].astype(bool)]
+    cancer_only_perturbed_per_gene: pd.Series | None = None
+    if not cancer_rows.empty:
+        cancer_only_perturbed_per_gene = (
+            cancer_rows.assign(_pert=cancer_rows["is_perturbed_arm"].fillna(False).astype(bool))
+            .groupby("gene_name")["_pert"]
+            .all()
+            .rename("ms_cancer_only_perturbed")
+        )
+
     # PMIDs per gene
     if "pmid" in merged.columns and not merged["pmid"].isna().all():
         pmids_per_gene = (
@@ -320,7 +388,7 @@ def aggregate_gene_ms_safety(
         .reset_index()
     )
 
-    # Merge tissue detail and PMIDs
+    # Merge tissue detail, PMIDs, and condition provenance
     if somatic_tissues_per_gene is not None:
         gene_agg = gene_agg.merge(somatic_tissues_per_gene, on="gene_name", how="left")
         gene_agg["ms_healthy_somatic_tissue_count"] = (
@@ -336,11 +404,37 @@ def aggregate_gene_ms_safety(
     else:
         gene_agg["ms_pmids"] = ""
 
+    if excluded_eng_per_gene is not None:
+        gene_agg = gene_agg.merge(excluded_eng_per_gene, on="gene_name", how="left")
+        gene_agg["ms_excluded_engineered_peptide_count"] = (
+            gene_agg["ms_excluded_engineered_peptide_count"].fillna(0).astype(int)
+        )
+    else:
+        gene_agg["ms_excluded_engineered_peptide_count"] = 0
+
+    if perturbed_somatic_per_gene is not None:
+        gene_agg = gene_agg.merge(perturbed_somatic_per_gene, on="gene_name", how="left")
+        gene_agg["ms_healthy_somatic_perturbed_peptide_count"] = (
+            gene_agg["ms_healthy_somatic_perturbed_peptide_count"].fillna(0).astype(int)
+        )
+    else:
+        gene_agg["ms_healthy_somatic_perturbed_peptide_count"] = 0
+
+    if cancer_only_perturbed_per_gene is not None:
+        gene_agg = gene_agg.merge(cancer_only_perturbed_per_gene, on="gene_name", how="left")
+        gene_agg["ms_cancer_only_perturbed"] = (
+            gene_agg["ms_cancer_only_perturbed"]
+            .where(gene_agg["ms_cancer_only_perturbed"].notna(), False)
+            .astype(bool)
+        )
+    else:
+        gene_agg["ms_cancer_only_perturbed"] = False
+
     # Classify
     gene_agg["ms_restriction"] = gene_agg.apply(_classify_gene_ms_restriction, axis=1)
     gene_agg = _attach_cta_exclusive_ms_counts(
         gene_agg,
-        classified_hits=classified_hits,
+        classified_hits=filtered_hits,
         exclusive_peptide_gene_map=exclusive_peptide_gene_map,
     )
 

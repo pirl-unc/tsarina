@@ -1,7 +1,8 @@
 {
+  "condition_policy": "exclude_unprofiled_and_engineered_antigen",
   "corpus": {
     "evidence_backend": "hitlist_observations",
-    "hitlist_version": "2.149.0",
+    "hitlist_version": "2.153.0",
     "mhcgnomes_version": "3.106.0",
     "observation_peptides": 1815020,
     "observation_rows": 6827588,
@@ -31,7 +32,7 @@
       "UNCLASSIFIED_MS": 43
     },
     "non_member_genes_observed": 390,
-    "peptides_observed": 5045,
+    "peptides_observed": 5041,
     "reference_peptides_searched": 1044258
   },
   "cta_selection_policy_ids": [

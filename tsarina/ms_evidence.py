@@ -110,6 +110,8 @@ def load_public_ms_hits(
     drop_binding_assays: bool = True,
     include_other_assays: bool = False,
     auto_build: bool = True,
+    condition_scope: str = "all",
+    enrich_conditions: bool = False,
 ) -> pd.DataFrame:
     """Load public MS evidence for peptides from the canonical tsarina path.
 
@@ -119,7 +121,14 @@ def load_public_ms_hits(
     Explicit ``iedb_path`` or ``cedar_path`` switches to the raw scanner for
     ad-hoc snapshots while enforcing Hitlist's positive-MS admission contract
     (excluding binding, structural, unknown, and negative-MS assays by default).
+
+    When *condition_scope* is stricter than ``"all"`` or *enrich_conditions* is
+    True, attaches Hitlist 2.150.0 arm-level perturbation/profiling provenance
+    and applies :func:`tsarina.ms_conditions.filter_ms_conditions`.
     """
+    from .ms_conditions import filter_ms_conditions, validate_condition_scope
+
+    norm_condition_scope = validate_condition_scope(condition_scope)
     peptide_set = _peptide_set(peptides)
     if iedb_path is not None or cedar_path is not None:
         from .datasources import resolve_dataset_paths
@@ -178,8 +187,20 @@ def load_public_ms_hits(
         include_binding=not drop_binding_assays,
         include_other=include_other_assays,
     )
+    if norm_condition_scope != "all" or enrich_conditions:
+        hits = filter_ms_conditions(
+            hits,
+            condition_scope=norm_condition_scope,
+            exclude_unprofiled=True,
+        )
+    elif not hits.empty and ({"profiled", "arm_profiled"} & set(hits.columns)):
+        prof_col = "arm_profiled" if "arm_profiled" in hits.columns else "profiled"
+        prof_vals = hits[prof_col].astype("string").fillna("").str.strip().str.lower()
+        hits = hits[~prof_vals.isin({"false", "0", "no"})]
     out = hits.reset_index(drop=True)
     out.attrs.update(attrs)
+    if norm_condition_scope != "all" or enrich_conditions:
+        out.attrs["condition_scope"] = norm_condition_scope
     return out
 
 
@@ -254,6 +275,10 @@ CTA_HEALTHY_TISSUE_MS_COLUMNS: list[str] = [
     "provenance",
     "pmid",
     "vital_organ",
+    "antigen_expression_mode",
+    "intervention_type",
+    "is_control_arm",
+    "arm_condition_linkage",
 ]
 
 
@@ -265,6 +290,7 @@ def cta_healthy_tissue_ms_hits(
     evidence_package: str | Path | None = None,
     patient_sex: str | None = None,
     sex_eligibility: str = "all_adult",
+    include_engineered: bool = False,
 ) -> pd.DataFrame:
     """Per-peptide healthy *somatic*-tissue MS hits for a CTA gene.
 
@@ -282,6 +308,14 @@ def cta_healthy_tissue_ms_hits(
     hits remain excluded. Under ``sex_eligibility="sex_organ_only"``, only
     non-reproductive somatic hits (``src_healthy_tissue``) are returned.
 
+    Explicitly unprofiled arms (``arm_profiled == "false"``) are always
+    excluded. By default (``include_engineered=False``), engineered/exogenous
+    antigen introductions (``exogenous_pulsed``, ``overexpressed_transgene``,
+    ``minigene``) are excluded because pulsing or transfecting an antigen onto
+    healthy cells does not demonstrate endogenous expression. Physiological
+    perturbations (e.g. ``cytokine``, ``infection``, ``stimulation``) are
+    retained as safety caveats with explicit condition provenance columns.
+
     Parameters
     ----------
     gene
@@ -292,6 +326,9 @@ def cta_healthy_tissue_ms_hits(
         Optional biological sex (``"female"`` or ``"male"``).
     sex_eligibility
         ``"all_adult"`` (default) or ``"sex_organ_only"``.
+    include_engineered
+        If True, retain ``exogenous_pulsed`` / ``overexpressed_transgene`` /
+        ``minigene`` rows alongside endogenous hits (default False).
 
     Returns
     -------
@@ -300,11 +337,13 @@ def cta_healthy_tissue_ms_hits(
         requested) MS observation, columns:
         ``peptide``, ``tissue``, ``allele`` (recorded ``mhc_restriction``),
         ``allele_set`` (candidate set for multiallelic samples),
-        ``provenance``, ``pmid``, and ``vital_organ`` (bool — tissue matches a
-        ``SAFETY_TISSUE_GROUPS`` vital organ).  Empty if no healthy MS hits
-        match.
+        ``provenance``, ``pmid``, ``vital_organ`` (bool — tissue matches a
+        ``SAFETY_TISSUE_GROUPS`` vital organ), ``antigen_expression_mode``,
+        ``intervention_type``, ``is_control_arm``, and
+        ``arm_condition_linkage``. Empty if no healthy MS hits match.
     """
     from .indexing import load_ms_evidence
+    from .ms_conditions import filter_ms_conditions
 
     norm_sex: str | None = None
     norm_elig = "all_adult"
@@ -344,6 +383,14 @@ def cta_healthy_tissue_ms_hits(
     if hits.empty:
         return pd.DataFrame(columns=CTA_HEALTHY_TISSUE_MS_COLUMNS)
 
+    hits = filter_ms_conditions(
+        hits,
+        condition_scope="all" if include_engineered else "endogenous_only",
+        exclude_unprofiled=True,
+    )
+    if hits.empty:
+        return pd.DataFrame(columns=CTA_HEALTHY_TISSUE_MS_COLUMNS)
+
     tissue = hits.get("source_tissue", pd.Series("", index=hits.index)).fillna("").astype(str)
     if "cell_name" in hits.columns:
         cell = hits["cell_name"].fillna("").astype(str)
@@ -359,6 +406,10 @@ def cta_healthy_tissue_ms_hits(
             "provenance": hits.get("mhc_allele_provenance", pd.Series("", index=hits.index)).values,
             "pmid": hits.get("pmid", pd.Series("", index=hits.index)).values,
             "vital_organ": vital.values,
+            "antigen_expression_mode": hits["antigen_expression_mode"].astype(str).values,
+            "intervention_type": hits["intervention_type"].astype(str).values,
+            "is_control_arm": hits["is_control_arm"].array,
+            "arm_condition_linkage": hits["arm_condition_linkage"].astype(str).values,
         }
     )
     return out.reset_index(drop=True)
