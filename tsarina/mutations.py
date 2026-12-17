@@ -610,6 +610,7 @@ def mutant_iedb_overlap(
     mhc_species: str | None = None,
     requested_alleles: list[str] | tuple[str, ...] | None = None,
     evidence_scope: str = "all",
+    condition_scope: str = "all",
     observations: pd.DataFrame | None = None,
     host_proteins: dict[str, str] | list[str] | None = None,
 ) -> pd.DataFrame:
@@ -653,6 +654,7 @@ def mutant_iedb_overlap(
             mhc_species=ctx.mhc_species,
             classify_source=False,
             drop_binding_assays=True,
+            condition_scope=condition_scope,
         )
 
     if requested_alleles is not None or evidence_scope != "all" or observations is not None:
@@ -664,6 +666,7 @@ def mutant_iedb_overlap(
             requested_alleles=requested_alleles,
             species_context=ctx,
             evidence_scope=evidence_scope,
+            condition_scope=condition_scope,
             evidence_loaded=True,
         )
         summary = summarize_ms_attribution(attributed, group_cols=("peptide",))

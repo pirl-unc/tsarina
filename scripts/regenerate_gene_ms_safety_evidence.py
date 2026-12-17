@@ -63,6 +63,7 @@ def compute_overlay(
         "classify_source": True,
         "drop_binding_assays": True,
         "auto_build": auto_build,
+        "condition_scope": "endogenous_only",
     }
     if evidence_package is not None:
         hit_kwargs["evidence_package"] = evidence_package
@@ -150,6 +151,7 @@ def build_meta(
         "sequence_ensembl_release": ensembl_release,
         "mhc_class": "I",
         "mhc_species": "Homo sapiens",
+        "condition_policy": "exclude_unprofiled_and_engineered_antigen",
         "corpus": corpus_provenance(evidence_package=evidence_package),
         "counts": counts,
     }

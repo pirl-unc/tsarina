@@ -37,9 +37,10 @@ dependencies = [
     # mutation claims and species axes), MS equivalence sets / NGLY1
     # deamidation & PTM dispositions, recovered sample genotypes with
     # mhc_allele_set_completeness & mhc_typing_resolution, non-human bulk
-    # proteomics catalogs, HLA Ligand Atlas IEDB-gap supplement, and
-    # isobaric-I/L-aware find_mutant_ligands (2.73.1+).
-    "hitlist>=2.73.1",
+    # proteomics catalogs, HLA Ligand Atlas IEDB-gap supplement, isobaric-I/L-
+    # aware find_mutant_ligands, and structured MS arm perturbation/control/
+    # profiling contrast schema (hitlist#1294, 2.150.0+).
+    "hitlist>=2.150.0,<3.0.0",
     "mhcgnomes>=3.20.0",
     # Unified cross-species oncoref.antigens catalog across human, mouse, and
     # canine CTAs (origin codes, pediatric & sensory/CNS micro-niche cautions),

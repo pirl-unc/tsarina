@@ -97,6 +97,12 @@ _OUTPUT_COLUMNS: tuple[str, ...] = (
     "ms_in_healthy_tissue",
     "ms_in_healthy_reproductive_female",
     "ms_in_healthy_reproductive_male",
+    "n_endogenous_observations",
+    "n_engineered_antigen_observations",
+    "n_unperturbed_control_observations",
+    "n_perturbed_arm_observations",
+    "ms_intervention_types",
+    "has_only_perturbed_or_engineered_ms",
     "ms_detectability_note",
     "best_allele",
     "presentation_percentile",
@@ -493,6 +499,7 @@ def personalized_targets(
     fusions: Iterable[dict] | pd.DataFrame | None = None,
     require_host_exclusive_fusions: bool = True,
     ms_evidence_scope: str = "all",
+    ms_condition_scope: str = "all",
     ms_observations: pd.DataFrame | None = None,
     custom_targets: pd.DataFrame | None = None,
     host_proteins: dict[str, str] | list[str] | None = None,
@@ -606,6 +613,7 @@ def personalized_targets(
         mhctools + the chosen predictor) is not installed.
     """
     from .ms_attribution import VALID_EVIDENCE_SCOPES
+    from .ms_conditions import validate_condition_scope
     from .species import (
         allele_prediction_capability,
         resolve_species_context,
@@ -617,6 +625,7 @@ def personalized_targets(
             f"ms_evidence_scope must be one of {sorted(VALID_EVIDENCE_SCOPES)}, "
             f"got {ms_evidence_scope!r}"
         )
+    norm_ms_condition_scope = validate_condition_scope(ms_condition_scope)
 
     run_near_self_screen = bool(screen_near_self_1mm or max_near_self_1mm_matches is not None)
     if run_near_self_screen:
@@ -1266,6 +1275,7 @@ def personalized_targets(
             species_context=ctx,
             allele_capabilities=allele_caps,
             ms_evidence_scope=ms_evidence_scope,
+            ms_condition_scope=norm_ms_condition_scope,
             patient_sex=norm_patient_sex,
             sex_eligibility=norm_sex_eligibility if norm_patient_sex is not None else None,
             host_context=resolved_host,
@@ -1304,6 +1314,7 @@ def personalized_targets(
         requested_alleles=hla_alleles,
         species_context=ctx,
         ms_evidence_scope=ms_evidence_scope,
+        ms_condition_scope=norm_ms_condition_scope,
         observations=ms_observations,
     )
 
@@ -1336,6 +1347,7 @@ def personalized_targets(
             species_context=ctx,
             allele_capabilities=allele_caps,
             ms_evidence_scope=ms_evidence_scope,
+            ms_condition_scope=norm_ms_condition_scope,
             patient_sex=norm_patient_sex,
             sex_eligibility=norm_sex_eligibility if norm_patient_sex is not None else None,
             host_context=resolved_host,
@@ -1367,6 +1379,7 @@ def personalized_targets(
                 requested_alleles=hla_alleles,
                 species_context=ctx,
                 ms_evidence_scope=ms_evidence_scope,
+                ms_condition_scope=norm_ms_condition_scope,
             )
     else:
         for col in ("best_allele", "presentation_percentile", "presentation_score", "affinity_nm"):
@@ -1432,6 +1445,7 @@ def personalized_targets(
         species_context=ctx,
         allele_capabilities=allele_caps,
         ms_evidence_scope=ms_evidence_scope,
+        ms_condition_scope=norm_ms_condition_scope,
         patient_sex=norm_patient_sex,
         sex_eligibility=norm_sex_eligibility if norm_patient_sex is not None else None,
         host_context=resolved_host,
@@ -1446,6 +1460,7 @@ def _with_selection_provenance(
     species_context=None,
     allele_capabilities=None,
     ms_evidence_scope: str = "all",
+    ms_condition_scope: str = "all",
     patient_sex: str | None = None,
     sex_eligibility: str | None = None,
     host_context=None,
@@ -1462,6 +1477,7 @@ def _with_selection_provenance(
     if allele_capabilities is not None:
         frame.attrs["allele_prediction_capability"] = allele_capabilities
     frame.attrs["ms_evidence_scope"] = ms_evidence_scope
+    frame.attrs["ms_condition_scope"] = ms_condition_scope
     if patient_sex is not None:
         frame.attrs["patient_sex"] = patient_sex
         frame.attrs["sex_eligibility"] = sex_eligibility
@@ -1490,6 +1506,7 @@ def _attach_ms_evidence(
     requested_alleles: list[str] | None = None,
     species_context=None,
     ms_evidence_scope: str = "all",
+    ms_condition_scope: str = "all",
     observations: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame | None]:
     """Join restriction-aware MS attribution columns onto the candidate frame (#216)."""
@@ -1512,6 +1529,12 @@ def _attach_ms_evidence(
         "ms_in_healthy_tissue": False,
         "ms_in_healthy_reproductive_female": False,
         "ms_in_healthy_reproductive_male": False,
+        "n_endogenous_observations": 0,
+        "n_engineered_antigen_observations": 0,
+        "n_unperturbed_control_observations": 0,
+        "n_perturbed_arm_observations": 0,
+        "ms_intervention_types": "",
+        "has_only_perturbed_or_engineered_ms": False,
     }
 
     if skip_ms_evidence:
@@ -1546,6 +1569,7 @@ def _attach_ms_evidence(
         requested_alleles=requested_alleles,
         species_context=species_context,
         evidence_scope="all",
+        condition_scope=ms_condition_scope,
         evidence_loaded=True,
     )
     summary = summarize_ms_attribution(attributed, group_cols=("peptide",))
@@ -1562,17 +1586,33 @@ def _attach_ms_evidence(
         "ms_in_healthy_tissue",
         "ms_in_healthy_reproductive_female",
         "ms_in_healthy_reproductive_male",
+        "n_endogenous_observations",
+        "n_engineered_antigen_observations",
+        "n_unperturbed_control_observations",
+        "n_perturbed_arm_observations",
+        "ms_intervention_types",
+        "has_only_perturbed_or_engineered_ms",
     ]
     # validate="m:1": summary is one row per peptide; fail loudly rather than
     # silently multiply candidate rows if that invariant ever breaks.
     combined = combined.merge(summary[merge_cols], on="peptide", how="left", validate="m:1")
 
-    int_cols = {"ms_hit_count", "ms_exact_mhc_hits", "ms_donor_set_hits", "ms_allele_count"}
+    int_cols = {
+        "ms_hit_count",
+        "ms_exact_mhc_hits",
+        "ms_donor_set_hits",
+        "ms_allele_count",
+        "n_endogenous_observations",
+        "n_engineered_antigen_observations",
+        "n_unperturbed_control_observations",
+        "n_perturbed_arm_observations",
+    }
     bool_cols = {
         "ms_in_cancer",
         "ms_in_healthy_tissue",
         "ms_in_healthy_reproductive_female",
         "ms_in_healthy_reproductive_male",
+        "has_only_perturbed_or_engineered_ms",
     }
     for col, default in defaults.items():
         if col not in combined.columns:
@@ -1605,6 +1645,7 @@ def _apply_predicted_restriction_attribution(
     requested_alleles: list[str],
     species_context,
     ms_evidence_scope: str,
+    ms_condition_scope: str = "all",
 ) -> pd.DataFrame:
     """Upgrade unresolved positive-MS rows to ``predicted_restriction`` when scored."""
     from .ms_attribution import (
@@ -1636,6 +1677,7 @@ def _apply_predicted_restriction_attribution(
         predicted_assignments=pred_rows,
         species_context=species_context,
         evidence_scope="all",
+        condition_scope=ms_condition_scope,
         evidence_loaded=True,
     )
     summary = summarize_ms_attribution(attributed, group_cols=("peptide",))

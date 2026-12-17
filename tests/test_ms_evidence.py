@@ -177,6 +177,10 @@ def test_cta_healthy_tissue_ms_hits_surfaces_tissue_allele_pmid_vital(monkeypatc
         "provenance",
         "pmid",
         "vital_organ",
+        "antigen_expression_mode",
+        "intervention_type",
+        "is_control_arm",
+        "arm_condition_linkage",
     }
 
 
