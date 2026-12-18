@@ -2,7 +2,7 @@
   "condition_policy": "exclude_unprofiled_and_engineered_antigen",
   "corpus": {
     "evidence_backend": "hitlist_observations",
-    "hitlist_version": "2.153.0",
+    "hitlist_version": "2.158.0",
     "mhcgnomes_version": "3.106.0",
     "observation_peptides": 1815020,
     "observation_rows": 6827588,
@@ -25,11 +25,11 @@
     "member_genes_observed": 321,
     "member_genes_with_reference_peptides": 371,
     "member_ms_restriction": {
-      "CANCER_ONLY": 128,
+      "CANCER_ONLY": 139,
       "EXPECTED_TISSUE": 8,
-      "RECURRENT_HEALTHY": 74,
-      "SINGLETON_HEALTHY": 68,
-      "UNCLASSIFIED_MS": 43
+      "RECURRENT_HEALTHY": 72,
+      "SINGLETON_HEALTHY": 67,
+      "UNCLASSIFIED_MS": 35
     },
     "non_member_genes_observed": 390,
     "peptides_observed": 5041,
@@ -47,6 +47,6 @@
   ],
   "mhc_class": "I",
   "mhc_species": "Homo sapiens",
-  "oncoref_version": "1.67.18",
+  "oncoref_version": "1.67.23",
   "sequence_ensembl_release": 112
 }

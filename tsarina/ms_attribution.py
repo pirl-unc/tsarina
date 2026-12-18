@@ -45,10 +45,10 @@ from hitlist.aggregate import (
 
 from .ms_conditions import (
     ENGINEERED_ANTIGEN_EXPRESSION_MODES,
-    PERTURBED_INTERVENTION_TYPES,
     VALID_CONDITION_SCOPES,
     annotate_condition_flags,
     filter_ms_conditions,
+    is_perturbed_intervention,
     validate_condition_scope,
 )
 from .species import SpeciesContext, resolve_species_context
@@ -203,11 +203,11 @@ def summarize_ms_attribution(
     summary["ms_donor_set_hits"] = summary["n_donor_set_observations"].astype(int)
     summary["ms_any_mhc_hits"] = summary["n_ms_observations"].astype(int)
     summary["ms_allele_count"] = summary["n_alleles"].astype(int)
-    summary["n_perturbed_arm_observations"] = summary["n_perturbed_observations"].astype(int)
     summary["ms_intervention_types"] = summary["intervention_types"].fillna("").astype(str)
-    summary["has_perturbed_arm_evidence"] = summary["n_perturbed_arm_observations"] > 0
 
     if summary.empty:
+        summary["n_perturbed_arm_observations"] = pd.Series(dtype=int)
+        summary["has_perturbed_arm_evidence"] = pd.Series(dtype=bool)
         summary["ms_antigen_expression_modes"] = pd.Series(dtype=str)
         summary["has_only_perturbed_or_engineered_ms"] = pd.Series(dtype=bool)
         summary.attrs.update(attributed.attrs)
@@ -225,28 +225,36 @@ def summarize_ms_attribution(
             if "antigen_expression_mode" in matched.columns
             else pd.Series("", index=matched.index, dtype="string")
         )
-        is_pert = (
-            matched["is_perturbed_arm"].fillna(False).astype(bool)
-            if "is_perturbed_arm" in matched.columns
-            else matched["intervention_type"]
-            .astype("string")
-            .fillna("")
-            .str.strip()
-            .str.lower()
-            .isin(PERTURBED_INTERVENTION_TYPES)
-            if "intervention_type" in matched.columns
-            else pd.Series(False, index=matched.index, dtype=bool)
-        )
+        if "is_perturbed_arm" in matched.columns:
+            is_pert = matched["is_perturbed_arm"].fillna(False).astype(bool)
+        else:
+            it_col = (
+                matched["intervention_type"].astype("string").fillna("").tolist()
+                if "intervention_type" in matched.columns
+                else [""] * len(matched)
+            )
+            its_col = (
+                matched["intervention_types"].astype("string").fillna("").tolist()
+                if "intervention_types" in matched.columns
+                else [""] * len(matched)
+            )
+            is_pert = pd.Series(
+                [is_perturbed_intervention(str(it), str(its)) for it, its in zip(it_col, its_col)],
+                index=matched.index,
+                dtype=bool,
+            )
         is_eng = (
             matched["is_engineered_antigen"].fillna(False).astype(bool)
             if "is_engineered_antigen" in matched.columns
             else work["_expr_tok"].isin(ENGINEERED_ANTIGEN_EXPRESSION_MODES)
         )
+        work["_is_pert"] = is_pert
         work["_pert_or_eng"] = is_pert | is_eng
         grouped = (
             work.groupby(list(group_cols), dropna=False, sort=False)
             .agg(
                 _ms_expr=("_expr_tok", _join_unique_tokens),
+                _n_pert=("_is_pert", "sum"),
                 _all_pert_or_eng=("_pert_or_eng", "all"),
             )
             .reset_index()
@@ -254,9 +262,18 @@ def summarize_ms_attribution(
         merged = summary[list(group_cols)].merge(grouped, on=list(group_cols), how="left")
         has_obs = summary["n_ms_observations"].astype(int) > 0
         all_pe = merged["_all_pert_or_eng"].where(merged["_all_pert_or_eng"].notna(), False)
+        # Count from Tsarina's is_perturbed_arm so all-perturbed shared_multi_arm rows
+        # (e.g. intervention_type="", intervention_types="cytokine;maturation") are
+        # counted accurately while pirl-unc/hitlist#1611 is open.
+        n_pert_arm = merged["_n_pert"].fillna(0).astype(int)
+        summary["n_perturbed_arm_observations"] = n_pert_arm.to_numpy()
+        summary["has_perturbed_arm_evidence"] = (n_pert_arm > 0).to_numpy()
         summary["ms_antigen_expression_modes"] = merged["_ms_expr"].fillna("").astype(str)
         summary["has_only_perturbed_or_engineered_ms"] = (has_obs & all_pe.astype(bool)).to_numpy()
     else:
+        n_pert_fallback = summary["n_perturbed_observations"].astype(int)
+        summary["n_perturbed_arm_observations"] = n_pert_fallback
+        summary["has_perturbed_arm_evidence"] = n_pert_fallback > 0
         summary["ms_antigen_expression_modes"] = ""
         summary["has_only_perturbed_or_engineered_ms"] = False
 

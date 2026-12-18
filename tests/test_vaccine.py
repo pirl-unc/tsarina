@@ -43,10 +43,10 @@ def test_existing_positional_vaccine_config_keeps_panel_argument():
 
 
 def test_live_design_requires_current_imported_hitlist(monkeypatch):
-    monkeypatch.setattr("hitlist.version.__version__", "1.64.6")
-    with pytest.raises(ImportError, match=r"Hitlist >=1\.64\.7; imported 1\.64\.6"):
+    monkeypatch.setattr("hitlist.version.__version__", "2.154.9")
+    with pytest.raises(ImportError, match=r"Hitlist >=2\.155\.0; imported 2\.154\.9"):
         require_current_hitlist()
-    monkeypatch.setattr("hitlist.version.__version__", "1.64.7")
+    monkeypatch.setattr("hitlist.version.__version__", "2.155.0")
     require_current_hitlist()
 
 

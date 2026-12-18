@@ -16,6 +16,10 @@ All source classification, PMID overrides, and peptide evidence aggregation
 are implemented in hitlist. This module re-exports for convenience.
 """
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from hitlist.aggregate import aggregate_per_peptide as aggregate_peptide_evidence
 from hitlist.aggregate import aggregate_per_pmhc
 from hitlist.curation import (
@@ -25,7 +29,8 @@ from hitlist.curation import (
     load_tissue_categories,
 )
 
-PMID_OVERRIDES = load_pmid_overrides()
+if TYPE_CHECKING:
+    PMID_OVERRIDES: dict
 
 __all__ = [
     "PMID_OVERRIDES",
@@ -36,3 +41,15 @@ __all__ = [
     "load_pmid_overrides",
     "load_tissue_categories",
 ]
+
+
+def __getattr__(name: str):
+    if name == "PMID_OVERRIDES":
+        value = load_pmid_overrides()
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), "PMID_OVERRIDES"})

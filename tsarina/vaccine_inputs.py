@@ -72,14 +72,18 @@ class VaccineInputs:
     canine_evidence: dict | None = None
 
 
+MIN_HITLIST_VERSION = "2.155.0"
+
+
 def require_current_hitlist():
     """Check imported code, not possibly shadowing distribution metadata."""
     from hitlist.version import __version__
     from packaging.version import Version
 
-    if Version(__version__) < Version("1.64.7"):
+    if Version(__version__) < Version(MIN_HITLIST_VERSION):
         raise ImportError(
-            f"Vaccine design requires Hitlist >=1.64.7; imported {__version__}. Install tsarina[vaccine] in a compatible environment."
+            f"Vaccine design requires Hitlist >={MIN_HITLIST_VERSION}; imported {__version__}. "
+            "Install tsarina[vaccine] in a compatible environment."
         )
 
 
