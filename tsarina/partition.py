@@ -35,9 +35,6 @@ from functools import lru_cache
 
 import pandas as pd
 
-from .evidence import CTA_evidence
-from .gene_sets import CTA_gene_ids, is_coding_gene
-
 ALIAS_COLUMNS = (
     "gene_id",
     "gene_name",
@@ -212,6 +209,9 @@ def resolve_cta_alternate_haplotype_ids(
 def _build_partition(ensembl_release: int = 112):
     """Shared logic for building the three-way partition."""
     from pyensembl import EnsemblRelease
+
+    from .evidence import CTA_evidence
+    from .gene_sets import CTA_gene_ids, is_coding_gene
 
     ensembl = EnsemblRelease(ensembl_release)
     evidence_df = CTA_evidence()

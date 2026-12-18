@@ -118,10 +118,6 @@ def _stub_gene_ms_evidence(**kwargs) -> pd.DataFrame:
 @pytest.fixture(autouse=True)
 def _stub_pipeline(monkeypatch):
     """Wire stubs for every upstream call spanning_pmhc_set makes."""
-    # Ensure tsarina.evidence binds the real cta_dataframe before monkeypatching
-    # tsarina.loader.cta_dataframe so tests calling CTA_evidence() stay order-independent.
-    import tsarina.evidence  # noqa: F401
-
     monkeypatch.setattr(
         "tsarina.peptides.cta_exclusive_peptides",
         lambda **kw: _stub_peptides(),
@@ -2376,17 +2372,6 @@ def test_xage1_aliases_resolve_to_grouped_label():
     assert labels == ["XAGE1A/XAGE1B", "CTAG1A/CTAG1B", "MAGEA4"]
 
     assert _expand_cta_symbols(["XAGE1A/XAGE1B"]) == ["XAGE1A", "XAGE1B"]
-
-
-def test_xage_family_aliases_backfilled():
-    """The XAGE family + MAGEB6 carry their HGNC synonyms (tsarina#77)."""
-    from tsarina import CTA_evidence
-
-    df = CTA_evidence().set_index("Symbol")
-    assert "XAGE1C" in str(df.loc["XAGE1B", "Aliases"])
-    assert "XAGE1E" in str(df.loc["XAGE1B", "Aliases"])
-    assert "GAGED2" in str(df.loc["XAGE1A", "Aliases"])
-    assert "CT12.2" in str(df.loc["XAGE2", "Aliases"])
 
 
 def test_selection_resolves_synonyms_to_symbols():

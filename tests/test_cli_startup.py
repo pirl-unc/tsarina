@@ -10,7 +10,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""``--version`` must not import oncoref; the lazy public API must still resolve."""
+"""Lightweight imports, CLI startup and lazy public API resolution."""
 
 import subprocess
 import sys
@@ -18,6 +18,20 @@ import sys
 import pytest
 
 import tsarina
+
+
+@pytest.mark.parametrize(
+    "module", ["tsarina", "tsarina.partition", "tsarina.evidence", "tsarina.loader"]
+)
+def test_import_defers_oncoref(module):
+    # OncoRef 1.67.23 loads its deprecated CTA implementation even for modern imports.
+    code = (
+        f"import sys\nimport {module}\n"
+        "loaded = {'oncoref', 'oncoref.cta', 'oncoref._legacy.cta'}.intersection(sys.modules)\n"
+        "assert not loaded, loaded\n"
+    )
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
 
 
 def test_cli_trivial_commands_skip_heavy_imports():

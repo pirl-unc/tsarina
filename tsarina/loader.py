@@ -20,8 +20,6 @@ from os.path import dirname, join
 
 import pandas as pd
 
-from .cta_selection import selection_gene_table
-
 _DATA_DIR = join(dirname(__file__), "data")
 _MS_EVIDENCE_PATH = join(_DATA_DIR, "gene-ms-safety-evidence.csv")
 _MS_EVIDENCE_META_PATH = join(_DATA_DIR, "gene-ms-safety-evidence.meta.json")
@@ -80,6 +78,8 @@ def ms_evidence_provenance() -> dict:
 def _oncoref_cta_dataframe() -> pd.DataFrame:
     """Current decisions with optional historical HPA annotations by gene ID."""
     from oncoref.cta import cta_evidence as oncoref_cta_evidence
+
+    from .cta_selection import selection_gene_table
 
     hpa = oncoref_cta_evidence().drop(columns="Symbol")
     frame = selection_gene_table().merge(
