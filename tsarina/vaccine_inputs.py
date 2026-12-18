@@ -158,10 +158,12 @@ def load_vaccine_inputs(
         on_progress(f"Loading translated Ensembl r{ensembl_release} proteins")
     proteins = []
     from .gene_sets import is_coding_gene, is_coding_transcript
+    from .peptides import canonical_transcript_rank
 
     # Only sequences are needed here, not Hitlist's large inverted k-mer index.
     # Keep every translated transcript and its source occurrence, including
     # repeated ENSPs, so shared IDs cannot hide a non-CTA source gene.
+    # Canonical designation prefers MANE_Select > Ensembl_canonical > longest ORF.
     for gene in EnsemblRelease(ensembl_release).genes():
         if not is_coding_gene(gene):
             continue
@@ -172,8 +174,8 @@ def load_vaccine_inputs(
         ]
         if not translated:
             continue
-        best = max(len(seq) for _, seq in translated)
-        for transcript, seq in translated:
+        if len(translated) == 1:
+            transcript, seq = translated[0]
             proteins.append(
                 Protein(
                     gene.id,
@@ -181,10 +183,25 @@ def load_vaccine_inputs(
                     transcript.protein_id or transcript.id,
                     seq,
                     transcript.id,
-                    len(seq) == best,
+                    True,
                     getattr(gene, "contig", ""),
                 )
             )
+        else:
+            ranks = [canonical_transcript_rank(t, seq) for t, seq in translated]
+            best_rank = max(ranks)
+            for (transcript, seq), rank in zip(translated, ranks):
+                proteins.append(
+                    Protein(
+                        gene.id,
+                        gene.name,
+                        transcript.protein_id or transcript.id,
+                        seq,
+                        transcript.id,
+                        rank == best_rank,
+                        getattr(gene, "contig", ""),
+                    )
+                )
     burden = oncoref.cancer_burden_df()
     tables = {
         "cta_reference": cta_reference,
@@ -276,7 +293,8 @@ def rank_proteoforms(inputs: VaccineInputs):
             continue
         occurrences.setdefault(p.gene_id, []).append(p)
         previous = best.get(p.gene_id)
-        if previous is None or (-len(p.sequence), p.protein_id) < (
+        if previous is None or (not p.canonical, -len(p.sequence), p.protein_id) < (
+            not previous.canonical,
             -len(previous.sequence),
             previous.protein_id,
         ):
