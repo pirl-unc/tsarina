@@ -60,7 +60,7 @@ dependencies = [
 
 [project.optional-dependencies]
 vaccine = [
-    "pyensembl>=2.46.0,<3.0.0",  # dog scientific-name aliases + own SQLite builder for datacache 2.x
+    "pyensembl>=2.47.0,<3.0.0",  # dog scientific-name aliases + own SQLite builder + MANE_Select/Ensembl_canonical tags
     "matplotlib",
     "mhcflurry>=2.3.32",
     "mhctools>=3.47.0",
@@ -70,20 +70,20 @@ vaccine = [
     "packaging",
 ]
 partition = [
-    "pyensembl>=2.46.0,<3.0.0",
+    "pyensembl>=2.47.0,<3.0.0",
 ]
 peptides = [
-    "pyensembl>=2.46.0,<3.0.0",
+    "pyensembl>=2.47.0,<3.0.0",
 ]
 plots = [
     "matplotlib",
 ]
 all = [
-    "pyensembl>=2.46.0,<3.0.0",
+    "pyensembl>=2.47.0,<3.0.0",
     "matplotlib",
 ]
 dev = [
-    "pyensembl>=2.46.0,<3.0.0",  # exercise the vaccine species-name contract + datacache 2.x
+    "pyensembl>=2.47.0,<3.0.0",  # exercise the vaccine species-name contract + MANE_Select/Ensembl_canonical tags
     "matplotlib",
     "biopython",
     "pandas-stubs",

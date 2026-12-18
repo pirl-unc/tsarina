@@ -39,6 +39,21 @@ AA20 = set("ACDEFGHIKLMNPQRSTVWY")
 DEFAULT_PEPTIDE_LENGTHS = (8, 9, 10, 11)
 
 
+def canonical_transcript_rank(transcript: object, sequence: str) -> tuple[int, int, int]:
+    """Rank a translated coding transcript for canonical-isoform selection.
+
+    Prefers PyEnsembl 2.47+ GTF tags in biological priority order:
+    ``MANE_Select`` > ``Ensembl_canonical`` > longest coding sequence.
+    Falls back cleanly to longest coding sequence on older PyEnsembl releases,
+    unannotated releases, or mock transcript objects lacking tag properties.
+    """
+    return (
+        1 if bool(getattr(transcript, "is_mane_select", False)) else 0,
+        1 if bool(getattr(transcript, "is_ensembl_canonical", False)) else 0,
+        len(sequence),
+    )
+
+
 def _report_progress(on_progress: Callable[[str], None] | None, message: str) -> None:
     if on_progress is not None:
         on_progress(message)
@@ -149,8 +164,10 @@ def gene_peptides(
     *,
     species: str = "human",
 ) -> pd.DataFrame:
-    """Generate all peptides from the longest coding protein of each gene.
+    """Generate all peptides from the canonical coding protein of each gene.
 
+    Prefers OncoRef's representative transcript when present, then PyEnsembl
+    ``MANE_Select`` > ``Ensembl_canonical`` > longest coding sequence.
     Membership-agnostic counterpart of :func:`cta_peptides`: the caller names
     the genes, so evidence can be computed for genes outside the current CTA
     selection without implying they are CTAs. Genes absent from the release or
@@ -199,12 +216,11 @@ def gene_peptides(
         # Prefer OncoRef's representative / clinically cleared coding transcript
         # when present in the requested Ensembl release (e.g., CTAG2 LAGE-1a
         # ENST00000369585 carrying SLLMWITQC over longer unverified LAGE-1b
-        # ENST00000247306); otherwise fall back to the longest coding transcript.
+        # ENST00000247306); otherwise prefer MANE_Select > Ensembl_canonical >
+        # longest coding transcript.
         preferred_ids = set(rep_transcripts_by_gene.get(gene_id, ()))
-        best_preferred = None
-        best_preferred_length = 0
         best_transcript = None
-        best_length = 0
+        best_rank: tuple[int, int, int, int] | None = None
         for t in gene.transcripts:
             if not is_coding_transcript(t):
                 continue
@@ -218,14 +234,11 @@ def gene_peptides(
             if not seq:
                 continue
             tid = str(getattr(t, "id", "")).split(".")[0]
-            if tid in preferred_ids and len(seq) > best_preferred_length:
-                best_preferred = t
-                best_preferred_length = len(seq)
-            if len(seq) > best_length:
+            rank = (1 if tid in preferred_ids else 0, *canonical_transcript_rank(t, seq))
+            if best_rank is None or rank > best_rank:
                 best_transcript = t
-                best_length = len(seq)
+                best_rank = rank
 
-        best_transcript = best_preferred or best_transcript
         if best_transcript is None:
             continue
 

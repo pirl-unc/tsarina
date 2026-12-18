@@ -175,16 +175,19 @@ def healthy_tissue_peptide_details(
             ]
         )
 
+    def _nonempty_unique(values: pd.Series) -> list[str]:
+        return sorted(
+            {
+                text
+                for v in values
+                if pd.notna(v) and (text := str(v).strip()) and text.lower() != "nan"
+            }
+        )
+
     result = healthy.groupby("peptide", as_index=False).agg(
-        tissue_types=(
-            "source_tissue",
-            lambda x: ";".join(sorted({v for v in x if v and str(v) != "nan"})),
-        ),
-        alleles=(
-            "mhc_restriction",
-            lambda x: ";".join(sorted({v for v in x if v and str(v) != "nan"})),
-        ),
-        allele_count=("mhc_restriction", lambda x: len({v for v in x if v and str(v) != "nan"})),
+        tissue_types=("source_tissue", lambda x: ";".join(_nonempty_unique(x))),
+        alleles=("mhc_restriction", lambda x: ";".join(_nonempty_unique(x))),
+        allele_count=("mhc_restriction", lambda x: len(_nonempty_unique(x))),
         hit_count=("peptide", "size"),
         in_somatic=("src_healthy_tissue", "any"),
         in_thymus=("src_healthy_thymus", "any"),

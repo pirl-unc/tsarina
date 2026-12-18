@@ -1257,3 +1257,160 @@ def test_assembled_construct_optimizer_avoids_join_background_overlap_with_linke
     assert result["design"]["background_safe"] is True
     assert result["design"]["background_overlaps"] == []
     assert "AAY" in result["design"]["protein"]
+
+
+def test_vaccine_loader_and_ranking_prefer_mane_select_and_ensembl_canonical(monkeypatch):
+    """Canonical isoform selection prefers MANE_Select > Ensembl_canonical > longest ORF."""
+    from oncoref import expression, proteoforms
+
+    import tsarina.cta_selection as tsarina_cta_selection
+    from tsarina.peptides import canonical_transcript_rank, gene_peptides
+
+    # 1. Direct priority check on canonical_transcript_rank.
+    t_long = SimpleNamespace(id="ENST_LONG", is_mane_select=False, is_ensembl_canonical=False)
+    t_canon = SimpleNamespace(id="ENST_CANON", is_mane_select=False, is_ensembl_canonical=True)
+    t_mane = SimpleNamespace(id="ENST_MANE", is_mane_select=True, is_ensembl_canonical=True)
+    t_untagged = SimpleNamespace(id="ENST_UNTAGGED")
+    assert canonical_transcript_rank(t_mane, "SHORTSEQ") > canonical_transcript_rank(
+        t_canon, "MUCHLONGERSEQUENCE"
+    )
+    assert canonical_transcript_rank(t_canon, "SHORTSEQ") > canonical_transcript_rank(
+        t_long, "MUCHLONGERSEQUENCE"
+    )
+    assert canonical_transcript_rank(t_untagged, "ACDEFGHIK") == (0, 0, 9)
+
+    # 2. load_vaccine_inputs marks MANE_Select > Ensembl_canonical > longest as canonical=True
+    # while keeping every isoform in inputs.proteins, and rank_proteoforms honors canonical=True.
+    monkeypatch.setattr("tsarina.vaccine_inputs.require_current_hitlist", lambda: None)
+    selected = pd.DataFrame(
+        [
+            {
+                "category": "CTA",
+                "gene_ids": ("G_MANE", "G_CANON", "G_FALLBACK"),
+                "policy_id": "test-policy",
+                "reference_id": "test-ref",
+                "source_snapshot_id": "test-snap",
+            }
+        ]
+    )
+    monkeypatch.setattr(tsarina_cta_selection, "CTA_selection", lambda **kwargs: selected.copy())
+    monkeypatch.setattr(proteoforms, "proteoform_key", lambda gene, scope: gene)
+    monkeypatch.setattr(
+        expression,
+        "proteoform_within_sample_top_fraction",
+        lambda code, **kwargs: pd.DataFrame(
+            [
+                {"proteoform_key": "G_MANE", "frac_samples_top5pct": 0.6, "n_samples": 10},
+                {"proteoform_key": "G_CANON", "frac_samples_top5pct": 0.4, "n_samples": 10},
+                {"proteoform_key": "G_FALLBACK", "frac_samples_top5pct": 0.2, "n_samples": 10},
+            ]
+        ),
+    )
+
+    genes = [
+        SimpleNamespace(
+            id="G_MANE",
+            name="CTAG2",
+            biotype="protein_coding",
+            contig="X",
+            transcripts=[
+                SimpleNamespace(
+                    id="ENST_LAGE1B",
+                    protein_id="ENSP_LAGE1B",
+                    protein_sequence="ACDEFGHIKLMNPQRSTVWYAA",  # 22 aa (longer, non-MANE)
+                    biotype="protein_coding",
+                    is_mane_select=False,
+                    is_ensembl_canonical=False,
+                ),
+                SimpleNamespace(
+                    id="ENST_LAGE1A",
+                    protein_id="ENSP_LAGE1A",
+                    protein_sequence="SLLMWITQCFLPVFLAQP",  # 18 aa (shorter, MANE_Select)
+                    biotype="protein_coding",
+                    is_mane_select=True,
+                    is_ensembl_canonical=True,
+                ),
+            ],
+        ),
+        SimpleNamespace(
+            id="G_CANON",
+            name="PARALOG",
+            biotype="protein_coding",
+            contig="1",
+            transcripts=[
+                SimpleNamespace(
+                    id="ENST_LONG_ALT",
+                    protein_id="ENSP_LONG_ALT",
+                    protein_sequence="ACDEFGHIKLMNPQRSTVWY",  # 20 aa
+                    biotype="protein_coding",
+                    is_mane_select=False,
+                    is_ensembl_canonical=False,
+                ),
+                SimpleNamespace(
+                    id="ENST_ENSC",
+                    protein_id="ENSP_ENSC",
+                    protein_sequence="ACDEFGHIKLMNPQ",  # 14 aa (Ensembl_canonical)
+                    biotype="protein_coding",
+                    is_mane_select=False,
+                    is_ensembl_canonical=True,
+                ),
+            ],
+        ),
+        SimpleNamespace(
+            id="G_FALLBACK",
+            name="UNTAGGED",
+            biotype="protein_coding",
+            contig="2",
+            transcripts=[
+                SimpleNamespace(
+                    id="ENST_SHORT",
+                    protein_id="ENSP_SHORT",
+                    protein_sequence="ACDEFGHI",
+                    biotype="protein_coding",
+                ),
+                SimpleNamespace(
+                    id="ENST_LONGEST",
+                    protein_id="ENSP_LONGEST",
+                    protein_sequence="ACDEFGHIKLMNP",
+                    biotype="protein_coding",
+                ),
+            ],
+        ),
+    ]
+    monkeypatch.setattr(
+        "pyensembl.EnsemblRelease", lambda release: SimpleNamespace(genes=lambda: genes)
+    )
+
+    loaded = load_vaccine_inputs(definition="current", cohorts={"lung": ["LUAD"]})
+    by_tid = {p.transcript_id: p for p in loaded.proteins}
+    assert len(by_tid) == 6
+    assert by_tid["ENST_LAGE1A"].canonical is True
+    assert by_tid["ENST_LAGE1B"].canonical is False
+    assert by_tid["ENST_ENSC"].canonical is True
+    assert by_tid["ENST_LONG_ALT"].canonical is False
+    assert by_tid["ENST_LONGEST"].canonical is True
+    assert by_tid["ENST_SHORT"].canonical is False
+
+    ranked, _, _ = rank_proteoforms(loaded)
+    seq_by_key = dict(zip(ranked["proteoform_key"], ranked["sequence"]))
+    assert seq_by_key["G_MANE"] == "SLLMWITQCFLPVFLAQP"
+    assert seq_by_key["G_CANON"] == "ACDEFGHIKLMNPQ"
+    assert seq_by_key["G_FALLBACK"] == "ACDEFGHIKLMNP"
+
+    # 3. gene_peptides uses the same MANE_Select > Ensembl_canonical > longest fallback
+    # when OncoRef does not specify an explicit representative transcript.
+    gene_map = {g.id: g for g in genes}
+    monkeypatch.setattr(
+        "pyensembl.EnsemblRelease",
+        lambda release, **kwargs: SimpleNamespace(gene_by_id=lambda gid: gene_map[gid]),
+    )
+    monkeypatch.setattr(
+        tsarina_cta_selection, "selection_representative_transcripts", lambda species="human": {}
+    )
+    peps = gene_peptides(["G_MANE", "G_CANON", "G_FALLBACK"], lengths=(8,), species="mouse")
+    chosen_tids = peps.groupby("gene_id")["transcript_id"].first().to_dict()
+    assert chosen_tids == {
+        "G_MANE": "ENST_LAGE1A",
+        "G_CANON": "ENST_ENSC",
+        "G_FALLBACK": "ENST_LONGEST",
+    }
