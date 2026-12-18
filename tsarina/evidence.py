@@ -23,8 +23,6 @@ from pathlib import Path
 
 import pandas as pd
 
-from .loader import cta_dataframe
-
 
 def CTA_evidence() -> pd.DataFrame:
     """Return the full CTA evidence DataFrame with HPA tissue-restriction columns.
@@ -118,6 +116,8 @@ def CTA_evidence() -> pd.DataFrame:
     specificity_status, specificity_action : str
         Historical HPA specificity decision; does not govern current membership.
     """
+    from .loader import cta_dataframe
+
     return cta_dataframe()
 
 
@@ -164,7 +164,7 @@ def CTA_detailed_evidence(
     pd.DataFrame
         CTA evidence DataFrame with additional detail columns.
     """
-    df = cta_dataframe().copy()
+    df = CTA_evidence().copy()
     df = _attach_tcga_prevalence(df)
 
     if hpa_bulk_path is not None:

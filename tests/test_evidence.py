@@ -15,6 +15,15 @@ def test_CTA_evidence_exposes_filtered_alias_of_passes_filters():
     assert df["filtered"].equals(df["passes_filters"])
 
 
+def test_xage_family_aliases_backfilled():
+    """The evidence table includes HGNC synonyms for the XAGE family (tsarina#77)."""
+    df = CTA_evidence().set_index("Symbol")
+    assert "XAGE1C" in str(df.loc["XAGE1B", "Aliases"])
+    assert "XAGE1E" in str(df.loc["XAGE1B", "Aliases"])
+    assert "GAGED2" in str(df.loc["XAGE1A", "Aliases"])
+    assert "CT12.2" in str(df.loc["XAGE2", "Aliases"])
+
+
 def test_compute_ms_restriction_uses_public_ms_loader(monkeypatch):
     calls = {}
     input_df = pd.DataFrame({"Symbol": ["MAGEA4", "PRAME"]})

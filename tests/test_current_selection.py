@@ -149,8 +149,8 @@ def test_current_partition_retains_every_nonselected_category_in_background(monk
         SimpleNamespace(gene_id=g, gene_name=g, biotype="protein_coding")
         for g in [*frame.Ensembl_Gene_ID, "outside"]
     ]
-    monkeypatch.setattr(partition, "CTA_evidence", lambda: frame)
-    monkeypatch.setattr(partition, "CTA_gene_ids", lambda: {"selected"})
+    monkeypatch.setattr("tsarina.evidence.CTA_evidence", lambda: frame)
+    monkeypatch.setattr("tsarina.gene_sets.CTA_gene_ids", lambda: {"selected"})
     monkeypatch.setattr(
         "pyensembl.EnsemblRelease", lambda release: SimpleNamespace(genes=lambda: genes)
     )
@@ -273,8 +273,8 @@ def test_partition_excludes_hschr_alternate_haplotypes_from_non_cta(monkeypatch)
             gene_id="ENSG_OTHER", gene_name="OTHER", contig="2", biotype="protein_coding"
         ),
     ]
-    monkeypatch.setattr(partition, "CTA_evidence", lambda: frame)
-    monkeypatch.setattr(partition, "CTA_gene_ids", lambda: {"ENSG_PRAME"})
+    monkeypatch.setattr("tsarina.evidence.CTA_evidence", lambda: frame)
+    monkeypatch.setattr("tsarina.gene_sets.CTA_gene_ids", lambda: {"ENSG_PRAME"})
     monkeypatch.setattr(partition, "_oncoref_alternate_id_to_canonical", lambda: {})
     monkeypatch.setattr(
         "pyensembl.EnsemblRelease", lambda release: SimpleNamespace(genes=lambda: genes)
