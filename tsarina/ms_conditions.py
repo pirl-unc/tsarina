@@ -230,6 +230,39 @@ def _normalize_expression_mode(value: object) -> str:
     return text if text else "unknown"
 
 
+def _intervention_tokens(intervention_types: str) -> tuple[str, ...]:
+    if not intervention_types:
+        return ()
+    return tuple(tok.strip().lower() for tok in intervention_types.split(";") if tok.strip())
+
+
+def is_perturbed_intervention(intervention_type: str, intervention_types: str = "") -> bool:
+    """Whether an observation's intervention metadata is exclusively perturbed.
+
+    When scalar ``intervention_type`` is non-empty, checks membership in
+    :data:`PERTURBED_INTERVENTION_TYPES`. When ``intervention_type`` is empty
+    (e.g. Hitlist 2.155.0+ ``shared_multi_arm`` rows spanning distinct
+    intervention classes such as ``"cytokine;maturation"``), returns ``True``
+    when every non-empty ``;``-delimited token in ``intervention_types`` is
+    perturbed. Mixed control+perturbed shared rows such as
+    ``"small_molecule_drug;unperturbed_control"`` return ``False``.
+    """
+    norm_type = intervention_type.strip().lower()
+    if norm_type:
+        return norm_type in PERTURBED_INTERVENTION_TYPES
+    tokens = _intervention_tokens(intervention_types)
+    return bool(tokens) and all(tok in PERTURBED_INTERVENTION_TYPES for tok in tokens)
+
+
+def _has_any_perturbed_token(intervention_type: str, intervention_types: str = "") -> bool:
+    """Whether any supporting intervention class on this row is perturbed."""
+    if intervention_type.strip().lower() in PERTURBED_INTERVENTION_TYPES:
+        return True
+    return any(
+        tok in PERTURBED_INTERVENTION_TYPES for tok in _intervention_tokens(intervention_types)
+    )
+
+
 def _records_agree(a: _ArmRecord, b: _ArmRecord) -> bool:
     return (
         a.intervention_type == b.intervention_type
@@ -310,7 +343,9 @@ def _load_arm_condition_index() -> _ArmConditionIndex:
             single_arm_by_pmid[pmid] = recs[0]
             continue
 
-        has_perturbed = any(r.intervention_type in PERTURBED_INTERVENTION_TYPES for r in recs)
+        has_perturbed = any(
+            _has_any_perturbed_token(r.intervention_type, r.intervention_types) for r in recs
+        )
         has_unprofiled = any(r.arm_profiled == "false" for r in recs)
         first = recs[0]
         all_agree = (not has_unprofiled) and all(
@@ -413,6 +448,14 @@ def _needs_registry_lookup(observations: pd.DataFrame) -> bool:
     pmids = observations["pmid"]
     if pmids.isna().all():
         return False
+    if not bool(pmids.astype("string").fillna("").str.strip().ne("").any()):
+        return False
+    # Native Hitlist 2.155.0+ observations populate arm_condition_linkage but do
+    # not carry study_has_perturbed_arms; consult the cached contrast index so
+    # multi_arm_ambiguous, shared_multi_arm, and control-arm rows in perturbed
+    # studies retain study_has_perturbed_arms=True.
+    if "study_has_perturbed_arms" not in observations.columns:
+        return True
     if "arm_condition_linkage" in observations.columns:
         native_link = observations["arm_condition_linkage"].astype("string").fillna("").str.strip()
         if native_link.ne("").all():
@@ -421,7 +464,7 @@ def _needs_registry_lookup(observations: pd.DataFrame) -> bool:
         native_it = observations["intervention_type"].astype("string").fillna("").str.strip()
         if native_it.ne("").all():
             return False
-    return bool(pmids.astype("string").fillna("").str.strip().ne("").any())
+    return True
 
 
 def enrich_ms_conditions(
@@ -507,8 +550,17 @@ def enrich_ms_conditions(
                 linkage = "native"
             if not its and it not in ("", "unperturbed_control", "unresolved", "mixed"):
                 its = it
-            if it in PERTURBED_INTERVENTION_TYPES:
+            if _has_any_perturbed_token(it, its):
                 study_has_pert = True
+            elif not study_has_pert and index is not None:
+                pmid = _normalize_pmid(row.get("pmid"))
+                if pmid in index.multi_arm_by_pmid:
+                    study_has_pert = index.multi_arm_by_pmid[pmid].has_perturbed_arms
+                elif pmid in index.single_arm_by_pmid:
+                    srec = index.single_arm_by_pmid[pmid]
+                    study_has_pert = _has_any_perturbed_token(
+                        srec.intervention_type, srec.intervention_types
+                    )
         else:
             pmid = _normalize_pmid(row.get("pmid"))
             if not pmid:
@@ -545,7 +597,7 @@ def enrich_ms_conditions(
                         study_has_pert = (
                             study_has_pert or index.multi_arm_by_pmid[pmid].has_perturbed_arms
                         )
-                    elif it in PERTURBED_INTERVENTION_TYPES:
+                    elif _has_any_perturbed_token(it, its):
                         study_has_pert = True
                 elif direct_conflict:
                     linkage = linkage or "multi_arm_ambiguous"
@@ -555,8 +607,8 @@ def enrich_ms_conditions(
                         )
                 elif pmid in index.single_arm_by_pmid:
                     srec = index.single_arm_by_pmid[pmid]
-                    study_has_pert = study_has_pert or (
-                        srec.intervention_type in PERTURBED_INTERVENTION_TYPES
+                    study_has_pert = study_has_pert or _has_any_perturbed_token(
+                        srec.intervention_type, srec.intervention_types
                     )
                     if infer_study_level:
                         linkage = linkage or "single_arm_study"
@@ -601,7 +653,7 @@ def enrich_ms_conditions(
         resolved_expr = obs_expr if obs_expr != "unknown" else arm_expr
         is_eng = resolved_expr in ENGINEERED_ANTIGEN_EXPRESSION_MODES
         is_unprof = prof == "false"
-        is_pert = it in PERTURBED_INTERVENTION_TYPES
+        is_pert = is_perturbed_intervention(it, its)
         is_unpert_ctrl = (
             it == "unperturbed_control" and ctrl is True and not is_unprof and not is_eng
         )
@@ -845,11 +897,24 @@ def annotate_condition_flags(
         else pd.Series("", index=out.index, dtype="string")
     )
 
+    itype_list = itype.tolist()
+    itypes_list = itypes.tolist()
+    is_pert_series = pd.Series(
+        [is_perturbed_intervention(str(it), str(its)) for it, its in zip(itype_list, itypes_list)],
+        index=out.index,
+        dtype=bool,
+    )
+    has_any_pert_series = pd.Series(
+        [_has_any_perturbed_token(str(it), str(its)) for it, its in zip(itype_list, itypes_list)],
+        index=out.index,
+        dtype=bool,
+    )
+
     is_eng = matched & modes.isin(ENGINEERED_ANTIGEN_EXPRESSION_MODES)
     is_unprof = matched & profiled.eq("false")
-    is_pert = matched & itype.isin(PERTURBED_INTERVENTION_TYPES)
+    is_pert = matched & is_pert_series
     is_unpert_ctrl = matched & itype.eq("unperturbed_control") & ctrl & ~is_unprof & ~is_eng
-    study_pert = matched & (is_pert | pmids.isin(perturbed_pmids))
+    study_pert = matched & (has_any_pert_series | pmids.isin(perturbed_pmids))
 
     has_intervention = (matched & (itype.ne("") | itypes.ne(""))).to_numpy(dtype=bool)
     is_multi = (itypes.str.contains(";", regex=False) | itype.eq("mixed")).to_numpy(dtype=bool)
@@ -881,5 +946,6 @@ __all__ = [
     "clear_arm_condition_cache",
     "enrich_ms_conditions",
     "filter_ms_conditions",
+    "is_perturbed_intervention",
     "validate_condition_scope",
 ]

@@ -9,6 +9,7 @@ import tsarina
 from tsarina.ms_attribution import attribute_ms_evidence, summarize_ms_attribution
 from tsarina.ms_conditions import (
     CONDITION_PROVENANCE_COLUMNS,
+    PERTURBED_INTERVENTION_TYPES,
     VALID_CONDITION_SCOPES,
     enrich_ms_conditions,
     filter_ms_conditions,
@@ -983,3 +984,171 @@ def test_hitlist_2155_arm_linkage_schema_and_native_preservation():
     assert int(summ.loc["SYNTHCTRL1", "n_unperturbed_control_observations"]) == 1
     assert int(summ.loc["SHAREDARM1", "n_unperturbed_control_observations"]) == 0
     assert int(summ.loc["SHAREDARM1", "n_ms_observations"]) == 1
+
+
+def test_native_shared_multi_arm_and_ambiguous_study_perturbation_flags():
+    """All-perturbed shared_multi_arm rows are filtered by exclude_perturbed and native rows keep study_has_perturbed_arms."""
+    from hitlist.perturbation_schema import extract_structured_perturbation_contrasts
+
+    contrasts = extract_structured_perturbation_contrasts(include_unprofiled=True)
+    perturbed_multi_pmid = None
+    for pmid, grp in contrasts.groupby("pmid"):
+        types = set(grp["intervention_type"].astype(str).str.lower())
+        if (
+            len(grp) >= 2
+            and "unperturbed_control" in types
+            and (types & PERTURBED_INTERVENTION_TYPES)
+        ):
+            perturbed_multi_pmid = str(int(pmid))
+            break
+    assert perturbed_multi_pmid is not None
+
+    obs = pd.DataFrame(
+        [
+            # All supporting arms perturbed with different intervention classes
+            # (e.g. Hitlist 2.156+ shared_multi_arm with cytokine;maturation).
+            {
+                "peptide": "SHAREDALLPERT",
+                "mhc_restriction": "HLA-A*02:01",
+                "is_monoallelic": True,
+                "src_cancer": True,
+                "pmid": "99999901",
+                "arm_id": "",
+                "condition_id": "",
+                "supported_condition_ids": "arm_cyto;arm_mat",
+                "arm_condition_linkage": "shared_multi_arm",
+                "intervention_type": "",
+                "intervention_types": "cytokine;maturation",
+                "is_control_arm": False,
+                "control_role": "",
+                "condition_status": "resolved",
+                "profiled": "true",
+                "antigen_expression_mode": "endogenous",
+            },
+            # Shared across perturbed and unperturbed control arms.
+            {
+                "peptide": "SHAREDCTRLPERT",
+                "mhc_restriction": "HLA-A*02:01",
+                "is_monoallelic": True,
+                "src_cancer": True,
+                "pmid": "99999902",
+                "arm_id": "",
+                "condition_id": "",
+                "supported_condition_ids": "arm_dmso;arm_dac",
+                "arm_condition_linkage": "shared_multi_arm",
+                "intervention_type": "",
+                "intervention_types": "small_molecule_drug;unperturbed_control",
+                "is_control_arm": False,
+                "control_role": "",
+                "condition_status": "resolved",
+                "profiled": "true",
+                "antigen_expression_mode": "endogenous",
+            },
+            # Native multi_arm_ambiguous observation from a real perturbed multi-arm study.
+            {
+                "peptide": "NATIVEAMBIG1",
+                "mhc_restriction": "HLA-A*02:01",
+                "is_monoallelic": True,
+                "src_cancer": True,
+                "pmid": perturbed_multi_pmid,
+                "arm_id": "",
+                "condition_id": "",
+                "supported_condition_ids": "",
+                "arm_condition_linkage": "multi_arm_ambiguous",
+                "intervention_type": "",
+                "intervention_types": "",
+                "is_control_arm": False,
+                "control_role": "",
+                "condition_status": "",
+                "profiled": "",
+                "antigen_expression_mode": "endogenous",
+            },
+            # Native unperturbed control arm from that same perturbed multi-arm study.
+            {
+                "peptide": "NATIVECTRLINPERT",
+                "mhc_restriction": "HLA-A*02:01",
+                "is_monoallelic": True,
+                "src_cancer": True,
+                "pmid": perturbed_multi_pmid,
+                "arm_id": "arm_ctrl",
+                "condition_id": "arm_ctrl",
+                "supported_condition_ids": "arm_ctrl",
+                "arm_condition_linkage": "direct_sample_condition",
+                "intervention_type": "unperturbed_control",
+                "intervention_types": "unperturbed_control",
+                "is_control_arm": True,
+                "control_role": "vehicle",
+                "condition_status": "resolved",
+                "profiled": "true",
+                "antigen_expression_mode": "endogenous",
+            },
+            # Unregistered PMID stays study_has_perturbed_arms=False.
+            {
+                "peptide": "UNREGNATIVE1",
+                "mhc_restriction": "HLA-A*02:01",
+                "is_monoallelic": True,
+                "src_cancer": True,
+                "pmid": "99999999",
+                "arm_id": "",
+                "condition_id": "",
+                "supported_condition_ids": "",
+                "arm_condition_linkage": "unregistered_pmid",
+                "intervention_type": "",
+                "intervention_types": "",
+                "is_control_arm": False,
+                "control_role": "",
+                "condition_status": "",
+                "profiled": "",
+                "antigen_expression_mode": "endogenous",
+            },
+        ]
+    )
+
+    enriched = enrich_ms_conditions(obs).set_index("peptide")
+    assert bool(enriched.loc["SHAREDALLPERT", "is_perturbed_arm"]) is True
+    assert bool(enriched.loc["SHAREDALLPERT", "study_has_perturbed_arms"]) is True
+    assert bool(enriched.loc["SHAREDCTRLPERT", "is_perturbed_arm"]) is False
+    assert bool(enriched.loc["SHAREDCTRLPERT", "is_unperturbed_control_arm"]) is False
+    assert bool(enriched.loc["SHAREDCTRLPERT", "study_has_perturbed_arms"]) is True
+    assert bool(enriched.loc["NATIVEAMBIG1", "is_perturbed_arm"]) is False
+    assert bool(enriched.loc["NATIVEAMBIG1", "study_has_perturbed_arms"]) is True
+    assert bool(enriched.loc["NATIVECTRLINPERT", "is_unperturbed_control_arm"]) is True
+    assert bool(enriched.loc["NATIVECTRLINPERT", "study_has_perturbed_arms"]) is True
+    assert bool(enriched.loc["UNREGNATIVE1", "study_has_perturbed_arms"]) is False
+
+    kept_nopert, rej_nopert = filter_ms_conditions(
+        obs, condition_scope="exclude_perturbed", return_rejected=True
+    )
+    assert set(kept_nopert["peptide"]) == {
+        "SHAREDCTRLPERT",
+        "NATIVEAMBIG1",
+        "NATIVECTRLINPERT",
+        "UNREGNATIVE1",
+    }
+    assert list(rej_nopert["peptide"]) == ["SHAREDALLPERT"]
+    assert list(rej_nopert["rejection_reason"]) == ["perturbed_ms_arm"]
+
+    kept_ctrl, _ = filter_ms_conditions(
+        obs, condition_scope="unperturbed_control_only", return_rejected=True
+    )
+    assert list(kept_ctrl["peptide"]) == ["NATIVECTRLINPERT"]
+
+    attr = attribute_ms_evidence(
+        ["SHAREDALLPERT", "SHAREDCTRLPERT", "NATIVEAMBIG1", "NATIVECTRLINPERT"],
+        obs,
+        requested_alleles=["HLA-A*02:01"],
+    )
+    attr_by_pep = attr.set_index("peptide")
+    assert bool(attr_by_pep.loc["SHAREDALLPERT", "is_perturbed_arm"]) is True
+    assert bool(attr_by_pep.loc["SHAREDALLPERT", "study_has_perturbed_arms"]) is True
+    assert bool(attr_by_pep.loc["SHAREDCTRLPERT", "is_perturbed_arm"]) is False
+    assert bool(attr_by_pep.loc["SHAREDCTRLPERT", "study_has_perturbed_arms"]) is True
+    assert bool(attr_by_pep.loc["NATIVEAMBIG1", "study_has_perturbed_arms"]) is True
+    assert bool(attr_by_pep.loc["NATIVECTRLINPERT", "study_has_perturbed_arms"]) is True
+
+    summ = summarize_ms_attribution(attr).set_index("peptide")
+    assert int(summ.loc["SHAREDALLPERT", "n_perturbed_arm_observations"]) == 1
+    assert bool(summ.loc["SHAREDALLPERT", "has_perturbed_arm_evidence"]) is True
+    assert bool(summ.loc["SHAREDALLPERT", "has_only_perturbed_or_engineered_ms"]) is True
+    assert int(summ.loc["SHAREDCTRLPERT", "n_perturbed_arm_observations"]) == 0
+    assert bool(summ.loc["SHAREDCTRLPERT", "has_only_perturbed_or_engineered_ms"]) is False
