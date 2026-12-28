@@ -267,6 +267,15 @@ def _is_vital_organ_tissue(tissue: str) -> bool:
     return bool(is_vital_organ(tissue))
 
 
+def ms_tissue_and_vital_flags(hits: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
+    """Resolve MS tissue labels and Hitlist vital-organ flags for both healthy screens."""
+    tissue = hits.get("source_tissue", pd.Series("", index=hits.index)).fillna("").astype(str)
+    if "cell_name" in hits.columns:
+        cell = hits["cell_name"].fillna("").astype(str)
+        tissue = tissue.where(tissue.str.strip() != "", cell)
+    return tissue, tissue.map(_is_vital_organ_tissue)
+
+
 CTA_HEALTHY_TISSUE_MS_COLUMNS: list[str] = [
     "peptide",
     "tissue",
@@ -391,11 +400,7 @@ def cta_healthy_tissue_ms_hits(
     if hits.empty:
         return pd.DataFrame(columns=CTA_HEALTHY_TISSUE_MS_COLUMNS)
 
-    tissue = hits.get("source_tissue", pd.Series("", index=hits.index)).fillna("").astype(str)
-    if "cell_name" in hits.columns:
-        cell = hits["cell_name"].fillna("").astype(str)
-        tissue = tissue.where(tissue.str.strip() != "", cell)
-    vital = tissue.map(_is_vital_organ_tissue)
+    tissue, vital = ms_tissue_and_vital_flags(hits)
 
     out = pd.DataFrame(
         {

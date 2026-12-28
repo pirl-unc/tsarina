@@ -21,6 +21,7 @@ import subprocess
 import sys
 
 import pandas as pd
+import pytest
 
 import tsarina
 
@@ -50,7 +51,55 @@ def test_status_text_and_json_are_read_only(tmp_path):
     assert payload["tsarina_version"] == tsarina.__version__
     assert payload["oncoref"]["human_cta_count"] > 0
     assert payload["hitlist"]["observations_built"] is False
+    assert payload["hitlist"]["observations_current"] is None
+    assert "not built" in r_text.stdout
     assert list(tmp_path.iterdir()) == []
+
+
+def test_status_inspects_pyensembl_without_initializing_a_database(monkeypatch):
+    from tsarina.cli_catalog import _check_pyensembl_releases
+
+    opened = []
+
+    class Release:
+        def __init__(self, release, species):
+            self.key = (species, release)
+
+        def installed(self):
+            return self.key == ("human", 112)
+
+        @property
+        def db(self):
+            opened.append(self.key)
+            raise AssertionError("Opening a missing Ensembl database can download references")
+
+    monkeypatch.setattr("pyensembl.EnsemblRelease", Release)
+    status = _check_pyensembl_releases()
+    assert opened == []
+    assert status["cached_releases"] == {"human:112": True, "mouse:115": False}
+
+
+@pytest.mark.parametrize("current,label", [(False, "stale"), (None, "unverified"), (True, "ready")])
+def test_status_distinguishes_hitlist_freshness_from_selection(
+    tmp_path, monkeypatch, current, label
+):
+    from tsarina.cli_catalog import collect_status, format_status
+    from tsarina.loader import ms_evidence_provenance
+
+    obs = tmp_path / "mhc_ligand_ms_observations.parquet"
+    obs.touch()
+    obs.with_name("observations_meta.json").write_text('{"n_rows": 1010, "artifact_version": 12}')
+    monkeypatch.setenv("HITLIST_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("hitlist.observations.observations_path", lambda: obs)
+    monkeypatch.setattr("hitlist.mhc_bundle_is_current", lambda: current)
+    status = collect_status()
+    assert status["hitlist"]["observations_current"] is current
+    text = format_status(status)
+    assert f"Observations:   {label} (1,010 rows, artifact v12)" in text
+    version = ms_evidence_provenance()["corpus"]["hitlist_version"]
+    overlay_line = next(line for line in text.splitlines() if "MS overlay:" in line)
+    assert f"Hitlist {version}" in overlay_line
+    assert "selection" in overlay_line
 
 
 def test_catalog_overview_and_subcommands(tmp_path):

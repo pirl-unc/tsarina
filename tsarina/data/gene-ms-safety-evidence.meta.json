@@ -2,16 +2,18 @@
   "condition_policy": "exclude_unprofiled_and_engineered_antigen",
   "corpus": {
     "evidence_backend": "hitlist_observations",
-    "hitlist_version": "2.158.0",
-    "mhcgnomes_version": "3.106.0",
-    "observation_peptides": 1815020,
-    "observation_rows": 6827588,
-    "observations_artifact_version": 11,
+    "hitlist_version": "2.226.0",
+    "mhcgnomes_version": "3.107.2",
+    "observation_peptides": 1773903,
+    "observation_rows": 6596181,
+    "observations_artifact_version": 12,
     "raw_exports": {
       "cedar": {
+        "sha256": "3b137c99686c0df9f930a4e287995e818e289f7df47c6eeb56dbcb1c7f39d8e6",
         "size": 6945931753
       },
       "iedb": {
+        "sha256": "95fbea01cedf3c2dc8127d62f628aaccf6090d10bd1f2ebcfc5d44717da7b3c3",
         "size": 10335178316
       }
     }
@@ -47,6 +49,6 @@
   ],
   "mhc_class": "I",
   "mhc_species": "Homo sapiens",
-  "oncoref_version": "1.67.23",
+  "oncoref_version": "1.67.38",
   "sequence_ensembl_release": 112
 }

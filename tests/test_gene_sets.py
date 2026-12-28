@@ -146,6 +146,35 @@ def test_ms_overlay_is_gene_evidence_not_a_second_cta_definition():
     ).all()
 
 
+def test_overlay_records_export_digests_without_local_paths(tmp_path, monkeypatch):
+    import json
+    import runpy
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parents[1] / "scripts/regenerate_gene_ms_safety_evidence.py"
+    provenance = runpy.run_path(str(script))["corpus_provenance"]
+    meta = {
+        "sources": {
+            "iedb": {"path": "/local/export", "size": 23},
+            "cedar": {"size": 17, "sha256": "old-format"},
+        },
+        "provenance": {
+            "sources": {
+                "iedb": {"path": "/local/export", "size_bytes": 23, "sha256": "receipt"},
+                "unrelated": {"sha256": "extra"},
+            }
+        },
+    }
+    (tmp_path / "observations_meta.json").write_text(json.dumps(meta))
+    monkeypatch.setattr("hitlist.observations.observations_path", lambda: tmp_path / "obs.parquet")
+    monkeypatch.delenv("TSARINA_EVIDENCE_PACKAGE", raising=False)
+    monkeypatch.delenv("HITLIST_EVIDENCE_PACKAGE", raising=False)
+    assert provenance()["raw_exports"] == {
+        "iedb": {"size": 23, "sha256": "receipt"},
+        "cedar": {"size": 17, "sha256": "old-format"},
+    }
+
+
 def test_ms_overlay_was_computed_for_the_installed_selection():
     from tsarina.cta_selection import selection_provenance
     from tsarina.loader import ms_evidence_provenance

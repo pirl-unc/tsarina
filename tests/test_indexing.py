@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pandas as pd
+import pytest
 
 from tsarina.indexing import ensure_index_built, load_ms_evidence
 
@@ -138,6 +139,24 @@ def test_ensure_index_built_reports_a_stale_rebuild(tmp_path: Path, capsys):
     assert captured.out == ""
 
 
+@pytest.mark.parametrize("existing", [False, True])
+def test_ensure_index_built_returns_new_generation(tmp_path, monkeypatch, existing):
+    path = tmp_path / "old" / "observations.parquet"
+    published = tmp_path / "new" / "mhc_ligand_ms_observations.parquet"
+
+    def build(*, force):
+        nonlocal path
+        previous, path = path, published
+        return previous  # A mappings-only refresh can return the prior path.
+
+    monkeypatch.setattr("hitlist.observations.is_built", lambda: existing)
+    monkeypatch.setattr("hitlist.observations.observations_path", lambda: path)
+    monkeypatch.setattr("hitlist.mappings.mappings_path", lambda: path.with_name("mappings"))
+    monkeypatch.setattr("tsarina.indexing._sources_registered", lambda: True)
+    monkeypatch.setattr("hitlist.build_mhc_bundle", build)
+    assert ensure_index_built() == published
+
+
 def test_ensure_index_built_keeps_hitlist_output_off_stdout(tmp_path: Path, capsys):
     observations = tmp_path / "obs.parquet"
     is_built_p, obs_path_p, map_path_p = _artifact_patches(tmp_path, observations, is_built=False)
@@ -247,7 +266,8 @@ def _fake_loader(full_frame: pd.DataFrame):
     return _load
 
 
-def test_load_ms_evidence_pushes_peptide_filter_to_loader():
+@pytest.mark.parametrize("current", [True, False, None])
+def test_load_ms_evidence_pushes_peptide_filter_to_loader(current):
     fake = pd.DataFrame(
         {
             "peptide": ["AAA", "BBB", "CCC"],
@@ -256,11 +276,16 @@ def test_load_ms_evidence_pushes_peptide_filter_to_loader():
         }
     )
     with (
+        patch("hitlist.mhc_bundle_is_current", return_value=current) as check,
         patch("tsarina.indexing.ensure_index_built") as ensure,
         patch("hitlist.load_mhc_elution", side_effect=_fake_loader(fake)) as loader,
     ):
         out = load_ms_evidence(peptides={"AAA", "CCC"})
-    ensure.assert_called_once_with()
+    check.assert_called_once_with()
+    if current:
+        ensure.assert_not_called()
+    else:
+        ensure.assert_called_once_with()
     loader.assert_called_once()
     kwargs = loader.call_args.kwargs
     assert kwargs["mhc_class"] == "I"
@@ -286,7 +311,8 @@ def test_load_ms_evidence_can_skip_binding_assay_drop():
     assert len(out) == 1
 
 
-def test_load_ms_evidence_validates_the_index_for_a_gene_filter():
+@pytest.mark.parametrize("filters", [{"gene_name": "MAGEA4"}, {"columns": ["gene_names"]}])
+def test_load_ms_evidence_validates_mappings_for_gene_filters_and_projections(filters):
     fake = pd.DataFrame(
         {
             "peptide": ["AAAAAAAAAAAAAAA"],
@@ -295,10 +321,11 @@ def test_load_ms_evidence_validates_the_index_for_a_gene_filter():
         }
     )
     with (
+        patch("hitlist.mhc_bundle_is_current", return_value=True),
         patch("tsarina.indexing.ensure_index_built") as ensure,
         patch("hitlist.load_mhc_elution", side_effect=_fake_loader(fake)),
     ):
-        out = load_ms_evidence(gene_name="MAGEA4", mhc_class="II")
+        out = load_ms_evidence(peptides=["AAAAAAAAAAAAAAA"], mhc_class="II", **filters)
     ensure.assert_called_once_with()
     assert len(out) == 1
 
