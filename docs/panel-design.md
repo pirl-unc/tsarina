@@ -57,6 +57,11 @@ overlap) and support optional per-peptide AA21-aware 1-aa Hamming near-self
 screening (`--screen-near-self`, `--max-near-self-1mm`,
 `--near-self-background Unsafe|Unsafe|Other`).
 
+If a requested non-MS rank has no usable values, Tsarina warns and uses
+alphabetical symbol order within each priority group. The panel summary records
+`Symbol` as `cta_rank_by` and preserves the original `requested_cta_rank_by`.
+For the default rank, check that OncoRef can read both HPA cancer datasets.
+
 Change the initial ranking with:
 
 ```bash
@@ -75,8 +80,10 @@ are disabled by default. Explicit `--min-restriction-confidence`,
 those additional filters when requested.
 
 The downstream healthy-MS screen still excludes CTAs with uniquely mapped
-peptide evidence in brain/CNS/cerebellum, heart, lung, liver, or pancreas,
-subject to the configured allowlist.
+peptide evidence in brain/CNS (including spinal cord), heart, lung, liver,
+or pancreas, subject to the configured allowlist. This screen and
+`tsarina hits --healthy-tissue` use Hitlist's organ taxonomy on the source
+tissue, falling back to the cell name if tissue is missing.
 
 `PRAME`, `CTAG1A/CTAG1B`, and `MAGEA4` are allowlisted by default. The
 allowlist is applied explicitly and its members are placed ahead of
@@ -122,6 +129,11 @@ presentation percentile cutoff. Long-format panel rows include
 `ms_intervention_types`, `ms_perturbed_hit_count`, and
 `ms_engineered_hit_count`, and `panel_summary()` records `ms_condition_scope`.
 
+By default only peptides with an eligible observation reach the predictor.
+Grouping and source-level screening use the full enumerated peptide sets.
+Alleles outside the requested panel still participate in sample deconvolution.
+With `--include-predicted-only`, all peptides from retained sources are scored.
+
 Within each CTA × HLA cell, candidates are ordered by MS source count, MS hit
 count, prediction percentile, and deterministic tie-breakers.
 
@@ -149,8 +161,10 @@ are:
 | `predicted_only` | ≤ 0.1 | No MS support; disabled unless explicitly requested |
 
 Rows reported only as `HLA class I` can enter `sample_allele_ms` when a usable
-donor allele set is available. Otherwise they use the stricter unrestricted
-tier.
+donor allele set is available. Unrestricted evidence is suppressed when a
+peptide also has usable typing, including typing outside the panel. For
+`unrestricted_ms`, Tsarina also applies a maximum affinity percentile of 1.0
+when the predictor supplies one (`--unrestricted-ms-max-affinity-percentile`).
 
 Tune the cutoffs with:
 
@@ -267,6 +281,47 @@ Panel references:
 - [TepiTool allele-selection description](https://pmc.ncbi.nlm.nih.gov/articles/PMC4981331/)
 - [IEDB/Paul common HLA-A/B thresholds](https://help.iedb.org/hc/en-us/articles/114094151811-Selecting-thresholds-cut-offs-for-MHC-class-I-and-II-binding-predictions)
 - [Sarkizova et al. HLA-C peptidome study](https://doi.org/10.1038/s41587-019-0322-9)
+
+### Panel audit for Tsarina 1.69.4
+
+On 2026-12-28, all eight panels produced 25 nonempty CTA groups using the
+default selection rules. The runs used OncoRef 1.67.38, Ensembl 112 peptide
+sequences, Hitlist 2.226.0 and MHCflurry 2.5.45 with presentation models 2.3.0.
+The input was a read-only copy of the regenerated v12 MS table (6,596,181
+observations, SHA-256
+`c3b8a78f6ad49f768f68f227c8d0e255eb5c884e32004d161df3cff83189c9d7`).
+The [gene evidence metadata](https://github.com/pirl-unc/tsarina/blob/main/tsarina/data/gene-ms-safety-evidence.meta.json)
+records the raw IEDB and CEDAR hashes.
+
+| Panel | Alleles with hits | Filled cells | Target × peptide × HLA rows | Distinct peptides |
+|---|---:|---:|---:|---:|
+| `iedb27_ab` | 26/27 | 135 | 207 | 163 |
+| `iedb36_abc` | 34/36 | 171 | 259 | 192 |
+| `global44_abc` | 40/44 | 186 | 280 | 200 |
+| `global48_abc` | 44/48 | 203 | 306 | 211 |
+| `global51_abc_ssa` | 46/51 | 208 | 312 | 211 |
+| `global51_abc` | 46/51 | 205 | 308 | 202 |
+| `global53_abc` | 48/53 | 217 | 326 | 212 |
+| `global54_abc` | 49/54 | 218 | 327 | 212 |
+
+All panels retained PRAME, MAGEA4 and NY-ESO-1. Twenty-two groups appeared in
+every panel. The selected peptides and tiers agreed with Global-54 wherever
+the target and allele were shared. The 327 Global-54 rows represent 321
+distinct peptide–HLA pairs because some peptides occur in multiple CTAs.
+
+**How to interpret the gaps.** All 54 alleles received finite scores.
+A*31:01, C*04:03, C*08:01 and C*15:02 had no passing candidates. C*07:04 had
+one passing candidate outside the final 25 groups. Each panel keeps all
+requested allele columns, including those without hits.
+
+**Evidence to review.** The default requires public MS support. It does
+not require a cancer observation for each peptide. No selected Global-54 row
+for DKKL1, DMRT1, PLAC1, TPTE or ZNF723 had cancer-flagged MS evidence.
+Six rows across PRAME, ERVV-2 and ZNF723 had healthy blood evidence. ZNF723
+relied on one blood peptide, and TPTE relied on an untyped peptide from
+tumor-adjacent liver. Hitlist distinguishes adjacent tissue from healthy
+tissue. Inspect source flags and OncoRef caveats before interpreting these
+results. The selection snapshot still has open reviews.
 
 ## Population coverage
 

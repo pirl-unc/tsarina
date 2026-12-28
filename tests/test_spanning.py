@@ -242,8 +242,28 @@ def test_top_n_ranking_by_default_column():
     assert list(df["cta"]) == ["MAGEA4", "PRAME"]
 
 
+def test_panel_vital_screen_uses_hitlist_anatomy_and_unique_healthy_matches():
+    from tsarina.spanning import _live_vital_healthy_ms_labels
+
+    peptides = pd.DataFrame(
+        {
+            "peptide": ["A", "B", "C", "D", "E", "E", "F"],
+            "gene_name": ["CNS", "HEART", "RENAL", "TUMOR", "SHARED1", "SHARED2", "BLOOD"],
+        }
+    )
+    hits = pd.DataFrame(
+        {
+            "peptide": list("ABCDEF"),
+            "source_tissue": ["spinal cord", pd.NA, "renal cortex", "lung", "liver", "blood"],
+            "cell_name": ["", "myocardium", "", "", "", "brain"],
+            "src_healthy_tissue": [True, True, True, False, True, True],
+        }
+    )
+    assert _live_vital_healthy_ms_labels(peptides, hits) == {"CNS", "HEART"}
+
+
 def test_selection_allowlist_is_pinned_into_automatic_top_n():
-    ctas = _resolve_ctas(
+    ctas, _ = _resolve_ctas(
         ctas=None,
         cta_count=3,
         cta_rank_by="ms_cancer_peptide_count",
@@ -284,6 +304,33 @@ def test_removed_packaged_ms_rank_column_raises(monkeypatch):
         )
 
 
+@pytest.mark.parametrize("missing_column", [True, False])
+def test_panel_reports_alphabetical_fallback_when_prevalence_unavailable(
+    monkeypatch, missing_column
+):
+    from tsarina.cli_spanning import format_panel_summary
+    from tsarina.loader import cta_dataframe
+
+    frame = cta_dataframe().copy()
+    if not missing_column:
+        frame[_DEFAULT_RANK_COLUMN] = float("nan")
+    monkeypatch.setattr("tsarina.loader.cta_dataframe", lambda: frame)
+
+    def unavailable(**kwargs):
+        raise FileNotFoundError("HPA data unavailable")
+
+    monkeypatch.setattr("tsarina.cancer_expression.cta_cancer_expression_features", unavailable)
+    with pytest.warns(UserWarning, match="tumor_prevalence_panel_score.*alphabetical"):
+        result = spanning_pmhc_set(
+            cta_count=2, alleles=["HLA-A*02:01"], selection_allowlist=[], include_empty_ctas=True
+        )
+    # CTAG1A precedes MAGEA1 before the NY-ESO-1 display alias is applied.
+    assert list(result.cta) == ["NY-ESO-1", "MAGEA1"]
+    assert result.attrs["panel_summary"]["cta_rank_by"] == "Symbol"
+    assert result.attrs["panel_summary"]["requested_cta_rank_by"] == _DEFAULT_RANK_COLUMN
+    assert "Tumor RNA prevalence rank" not in format_panel_summary(result)
+
+
 def test_default_rank_column_prefers_tumor_prevalence(monkeypatch):
     cta_csv = pd.DataFrame(
         {
@@ -316,7 +363,7 @@ def test_default_rank_column_prefers_tumor_prevalence(monkeypatch):
         raising=True,
     )
 
-    ctas = _resolve_ctas(
+    ctas, _ = _resolve_ctas(
         ctas=None,
         cta_count=2,
         cta_rank_by=_DEFAULT_RANK_COLUMN,
@@ -599,7 +646,7 @@ def test_restriction_levels_filter():
 
 
 def test_vital_tissue_gate_can_be_disabled():
-    ctas = _resolve_ctas(
+    ctas, _ = _resolve_ctas(
         ctas=None,
         cta_count=1,
         cta_rank_by="ms_cancer_peptide_count",
@@ -613,7 +660,7 @@ def test_vital_tissue_gate_can_be_disabled():
 
 
 def test_explicit_mage_family_gate_allows_only_magea4():
-    ctas = _resolve_ctas(
+    ctas, _ = _resolve_ctas(
         ctas=None,
         exclude_non_magea4_mage_family=True,
         cta_count=10,
@@ -629,7 +676,7 @@ def test_explicit_mage_family_gate_allows_only_magea4():
 
 
 def test_mage_family_gate_allows_selection_allowlist():
-    ctas = _resolve_ctas(
+    ctas, _ = _resolve_ctas(
         ctas=None,
         exclude_non_magea4_mage_family=True,
         cta_count=10,
@@ -644,7 +691,7 @@ def test_mage_family_gate_allows_selection_allowlist():
 
 
 def test_default_vital_rna_gate_allows_sub_2_ntpm():
-    ctas = _resolve_ctas(
+    ctas, _ = _resolve_ctas(
         ctas=None,
         cta_count=10,
         cta_rank_by="ms_cancer_peptide_count",
@@ -656,7 +703,7 @@ def test_default_vital_rna_gate_allows_sub_2_ntpm():
 
 
 def test_current_default_keeps_mage_members_before_downstream_ms_screening():
-    ctas = _resolve_ctas(
+    ctas, _ = _resolve_ctas(
         ctas=None,
         cta_count=10,
         cta_rank_by="ms_cancer_peptide_count",
@@ -675,13 +722,14 @@ def test_current_default_does_not_reapply_hpa_rna_cutoff(monkeypatch):
     frame = cta_dataframe().copy()
     frame.loc[frame.Symbol.eq("VITALRNA"), "rna_brain_max_ntpm"] = 100.0
     monkeypatch.setattr("tsarina.loader.cta_dataframe", lambda: frame)
-    assert "VITALRNA" in _resolve_ctas(
+    ctas, _ = _resolve_ctas(
         ctas=None, cta_count=10, selection_allowlist=[], cta_rank_by="ms_cancer_peptide_count"
     )
+    assert "VITALRNA" in ctas
 
 
 def test_vital_rna_gate_threshold_is_parameterizable():
-    ctas = _resolve_ctas(
+    ctas, _ = _resolve_ctas(
         ctas=None,
         cta_count=10,
         cta_rank_by="ms_cancer_peptide_count",
@@ -1156,6 +1204,32 @@ def test_nan_percentile_not_admitted_as_predicted_only(monkeypatch):
         output_format="long",
     )
     assert out.empty  # NaN-percentile peptides rejected, not admitted
+
+
+@pytest.mark.parametrize("include_predicted_only", [False, True])
+def test_score_only_eligible_peptides_after_condition_filter(monkeypatch, include_predicted_only):
+    hits = _stub_ms_hits(["MAGEAPEP1", "MAGEAPEP2"])
+    hits["antigen_expression_mode"] = ["endogenous", "minigene"]
+    monkeypatch.setattr("tsarina.ms_evidence.load_public_ms_hits", lambda peptides, **kw: hits)
+    scored = []
+
+    def score(peptides, alleles, **kwargs):
+        scored.extend(peptides)
+        return _stub_scores(peptides, alleles)
+
+    monkeypatch.setattr("tsarina.scoring.score_presentation", score)
+    selected = spanning_pmhc_set(
+        ctas=["MAGEA4", "PRAME"],
+        alleles=["HLA-A*02:01"],
+        include_predicted_only=include_predicted_only,
+        output_format="long",
+    )
+    if include_predicted_only:
+        assert set(scored) == {"MAGEAPEP1", "MAGEAPEP2", "PRAMEPEP1", "PRAMEPEP2"}
+        assert selected.peptide.tolist() == ["MAGEAPEP1", "PRAMEPEP1"]
+    else:
+        assert scored == ["MAGEAPEP1"]
+        assert selected.peptide.tolist() == ["MAGEAPEP1"]
 
 
 def test_predicted_only_is_optional_and_last_priority(monkeypatch):

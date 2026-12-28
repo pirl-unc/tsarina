@@ -68,11 +68,9 @@ MS_RESTRICTION_VALUES: list[str] = [
 #: Restriction confidence levels.
 CONFIDENCE_VALUES: list[str] = ["HIGH", "MODERATE", "LOW"]
 
-#: Vital-organ tissue names as they appear in MS (immunopeptidome) source-tissue
-#: fields — the MS-side counterpart of :data:`SAFETY_TISSUE_GROUPS` (which uses
-#: HPA tissue names).  A healthy-tissue MS hit in one of these is a vital-organ
-#: off-target signal.  Public so downstream consumers (e.g. vaxrank safety
-#: scoring) can screen against the same vocabulary.  See tsarina#76 / vaxrank#303.
+#: Common vital-organ MS labels retained for downstream consumers (tsarina#76,
+#: vaxrank#303). Use `hitlist.curation.is_vital_organ` for the full taxonomy,
+#: including aliases and anatomic subregions such as spinal cord.
 VITAL_TISSUE_MS_NAMES: frozenset[str] = frozenset(
     {
         "brain",

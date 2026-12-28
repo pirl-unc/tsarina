@@ -177,6 +177,7 @@ def collect_status() -> dict[str, object]:
             "ms_overlay_matches_selection": bool(overlay_matches),
             "ms_overlay_policy_ids": overlay_meta.get("cta_selection_policy_ids", []),
             "ms_overlay_condition_policy": overlay_meta.get("condition_policy"),
+            "ms_overlay_hitlist_version": overlay_meta.get("corpus", {}).get("hitlist_version"),
         },
         "hitlist": {
             "version": _pkg_version("hitlist"),
@@ -207,17 +208,28 @@ def format_status(status: dict[str, Any]) -> str:
     tiers = ", ".join(f"{k}={v}" for k, v in oncoref_info["human_cta_tiers"].items())
     overlay_policy = oncoref_info.get("ms_overlay_condition_policy")
     overlay_state = (
-        "current"
+        "matches OncoRef selection"
         if oncoref_info["ms_overlay_matches_selection"]
-        else f"predates selection ({', '.join(oncoref_info['ms_overlay_policy_ids']) or 'unknown'})"
+        else f"differs from OncoRef selection ({', '.join(oncoref_info['ms_overlay_policy_ids']) or 'unknown'})"
     )
+    if version := oncoref_info.get("ms_overlay_hitlist_version"):
+        overlay_state += f", Hitlist {version}"
     if overlay_policy:
         overlay_state = f"{overlay_state} ({overlay_policy})"
 
     if hitlist_info["observations_built"]:
         rows = hitlist_info["observations_rows"]
-        rows_str = f"{int(rows):,} rows" if rows is not None else "built"
-        obs_str = f"ready ({rows_str}, artifact v{hitlist_info['observations_artifact_version']})"
+        current = hitlist_info["observations_current"]
+        obs_str = {True: "ready", False: "stale", None: "unverified"}[current]
+        details = []
+        if rows is not None:
+            details.append(f"{int(rows):,} rows")
+        if (artifact := hitlist_info["observations_artifact_version"]) is not None:
+            details.append(f"artifact v{artifact}")
+        if details:
+            obs_str += f" ({', '.join(details)})"
+        if current is False:
+            obs_str += " — run `tsarina build mhc-bundle`"
     else:
         obs_str = "not built (run `tsarina build mhc-bundle`)"
 

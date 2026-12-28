@@ -128,8 +128,12 @@ Condition handling enforces four invariants:
 
 The bundled gene MS safety overlay records `condition_policy:
 "exclude_unprofiled_and_engineered_antigen"` in
-`tsarina/data/gene-ms-safety-evidence.meta.json`; `tsarina status` displays this
-policy alongside overlay freshness.
+`tsarina/data/gene-ms-safety-evidence.meta.json`. The `tsarina status` command
+reports this policy, the Hitlist version used for the overlay, and whether the
+overlay matches the installed OncoRef selection. The live observations index
+has a separate freshness check. Hitlist can report it as ready, stale or
+unverified when it lacks the inputs to check freshness. Use
+`tsarina build mhc-bundle` to refresh a stale index.
 
 ## Install and register datasets
 

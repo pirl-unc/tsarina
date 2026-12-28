@@ -187,7 +187,9 @@ def test_current_selection_returns_detached_upstream_decisions():
 def test_default_panel_source_candidates_preserve_every_current_member():
     from tsarina.spanning import _cta_member_symbols, _resolve_ctas
 
-    labels = _resolve_ctas(ctas=None, cta_count=None, cta_rank_by="Symbol", selection_allowlist=[])
+    labels, _ = _resolve_ctas(
+        ctas=None, cta_count=None, cta_rank_by="Symbol", selection_allowlist=[]
+    )
     assert {gene for label in labels for gene in _cta_member_symbols(label)} == CTA_gene_names()
 
 

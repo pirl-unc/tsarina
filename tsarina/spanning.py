@@ -42,6 +42,7 @@ from __future__ import annotations
 import re
 import sys
 import time
+import warnings
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from functools import lru_cache
@@ -58,7 +59,7 @@ from .mhc import (
     resolve_alleles,
     restriction_evidence_source,
 )
-from .tiers import VITAL_TISSUE_MS_NAMES
+from .tiers import VITAL_TISSUE_MS_NAMES as VITAL_TISSUE_MS_NAMES
 
 
 class _CtaGroup(TypedDict):
@@ -261,8 +262,6 @@ _VITAL_TISSUE_RNA_COLUMNS: tuple[str, ...] = (
     "rna_liver_max_ntpm",
     "rna_pancreas_max_ntpm",
 )
-# Vital-organ MS tissue vocabulary now lives in tiers.py (public, shared with
-# downstream consumers); keep the private alias for internal use here.
 
 _MS_SOURCE_FLAG_DEFAULTS: dict[str, bool] = {
     "src_cancer": False,
@@ -407,7 +406,7 @@ def spanning_pmhc_set(
         sample prevalence and cancer-type breadth. Public-MS support is then
         recomputed from the current hitlist observations index for each
         candidate batch before scoring; packaged gene-level MS count snapshots
-        are not used for automatic panel construction. Falls back to
+        are not used for automatic panel construction. Warns and falls back to
         alphabetical ``Symbol`` order when a non-MS rank column is missing or all-NaN.
     ctas
         Explicit list of gene symbols.  Overrides ``cta_count`` /
@@ -593,7 +592,7 @@ def spanning_pmhc_set(
     if alleles is None:
         allele_list = _order_alleles_by_frequency(allele_list, allele_frequencies)
     automatic_backfill = ctas is None and not keep_empty_ctas
-    cta_candidates = _resolve_ctas(
+    cta_candidates, effective_rank = _resolve_ctas(
         ctas=ctas,
         cta_count=None if automatic_backfill else cta_count,
         cta_rank_by=cta_rank_by,
@@ -608,7 +607,7 @@ def spanning_pmhc_set(
     )
     cta_rank_values = _cta_rank_values(
         cta_candidates,
-        cta_rank_by,
+        effective_rank,
         cancer_rna_threshold=cancer_rna_threshold,
         cancer_type_prevalence_floor=cancer_type_prevalence_floor,
     )
@@ -784,7 +783,9 @@ def spanning_pmhc_set(
         tcga_features=_load_tcga_features_safely(),
     )
     summary["candidate_cta_count"] = len(cta_candidates)
-    summary["cta_rank_by"] = cta_rank_by
+    summary["cta_rank_by"] = effective_rank
+    if effective_rank != cta_rank_by:
+        summary["requested_cta_rank_by"] = cta_rank_by
     summary["cancer_rna_threshold"] = cancer_rna_threshold
     summary["cancer_type_prevalence_floor"] = cancer_type_prevalence_floor
     summary["input_cta_count"] = len(processed_cta_list)
@@ -1337,6 +1338,15 @@ def _select_cta_batch(
         if "peptide" in hits.columns:
             hits = hits[hits["peptide"].isin(unique_peptides)].reset_index(drop=True)
 
+    # Keep the full enumerated sets for grouping and source safety. Only
+    # peptides with eligible evidence can enter an MS-required panel.
+    if not include_predicted_only:
+        observed = set(hits["peptide"]) if not hits.empty else set()
+        unique_peptides = [peptide for peptide in unique_peptides if peptide in observed]
+        if not unique_peptides:
+            _report_progress(on_progress, "No peptides with eligible MS observations to score.")
+            return _empty_selected_frame()
+
     score_alleles = score_alleles_for_panel(allele_list, hits)
     n_predictions = len(unique_peptides) * len(score_alleles)
     _report_progress(
@@ -1521,17 +1531,18 @@ def _resolve_ctas(
     exclude_vital_tissue_expression: bool = True,
     vital_tissue_max_ntpm: float | None = _DEFAULT_VITAL_TISSUE_MAX_NTPM,
     exclude_non_magea4_mage_family: bool = _DEFAULT_EXCLUDE_NON_MAGEA4_MAGE_FAMILY,
-) -> list[str]:
-    """Pick the CTA gene set per the resolution order: explicit override
-    wins; else filter oncoref's CTA universe and take top-N by rank. If
-    ``cta_count`` is ``None``, return all ranked automatic candidates."""
+) -> tuple[list[str], str]:
+    """Return explicit labels or ranked OncoRef candidates and the effective rank column.
+
+    With automatic selection, ``cta_count=None`` retains all ranked candidates.
+    """
     from .gene_sets import CTA_gene_names
 
     valid = CTA_gene_names()
     allowlist = _normalize_cta_labels(selection_allowlist, valid)
 
     if ctas is not None:
-        return _normalize_cta_labels(ctas, valid)
+        return _normalize_cta_labels(ctas, valid), cta_rank_by
 
     df = _cta_rank_dataframe(
         cta_rank_by=cta_rank_by,
@@ -1539,7 +1550,7 @@ def _resolve_ctas(
         cancer_type_prevalence_floor=cancer_type_prevalence_floor,
     )
     if "Symbol" not in df.columns:
-        return []
+        return [], cta_rank_by
     df["_cta_display"] = df["Symbol"].map(_cta_display_name)
     df["_is_selection_allowlisted"] = df["_cta_display"].isin(allowlist)
     df = df[df["Symbol"].isin(valid)]
@@ -1569,7 +1580,18 @@ def _resolve_ctas(
 
     if cta_rank_by in df.columns and df[cta_rank_by].notna().any():
         df = df.sort_values(cta_rank_by, ascending=False, na_position="last")
-    else:
+    elif not df.empty:
+        hint = (
+            " Check OncoRef's HPA cancer RNA and IHC reference data."
+            if cta_rank_by == _DEFAULT_RANK_COLUMN or cta_rank_by.startswith("cancer_")
+            else ""
+        )
+        warnings.warn(
+            f"No values available for CTA rank {cta_rank_by!r}. "
+            f"Using alphabetical Symbol order.{hint}",
+            stacklevel=2,
+        )
+        cta_rank_by = "Symbol"
         df = df.sort_values("Symbol")
 
     df = df[df["Symbol"].isin(valid)]
@@ -1578,9 +1600,8 @@ def _resolve_ctas(
         allowlisted = df[df["_cta_display"].isin(allowlist)]
         ranked = df[~df["_cta_display"].isin(allowlist)]
         df = pd.concat([allowlisted, ranked], ignore_index=True)
-    if cta_count is None:
-        return df["_cta_display"].tolist()
-    return df["_cta_display"].head(cta_count).tolist()
+    labels = df["_cta_display"].tolist()
+    return labels[:cta_count], cta_rank_by
 
 
 def _is_removed_packaged_ms_rank_column(cta_rank_by: str, df: pd.DataFrame) -> bool:
@@ -1901,24 +1922,20 @@ def _live_vital_healthy_ms_labels(pep_df: pd.DataFrame, hits: pd.DataFrame) -> s
     ):
         return set()
 
-    peptide_targets = (
-        pep_df[["peptide", "gene_name"]]
-        .drop_duplicates()
-        .groupby("peptide")["gene_name"]
-        .agg(lambda values: sorted({str(value) for value in values}))
-    )
-    classified_hits = _hits_with_ms_source_defaults(hits)
-    veto: set[str] = set()
-    for row in classified_hits.to_dict(orient="records"):
-        if not is_truthy(row.get("src_healthy_tissue", False)):
-            continue
-        source_tissue = str(row.get("source_tissue", "")).strip().lower()
-        if source_tissue not in VITAL_TISSUE_MS_NAMES:
-            continue
-        targets = peptide_targets.get(row.get("peptide"), [])
-        if len(targets) == 1:
-            veto.add(targets[0])
-    return veto
+    from .ms_evidence import ms_tissue_and_vital_flags
+
+    if "src_healthy_tissue" not in hits:
+        return set()
+    healthy = hits.loc[hits["src_healthy_tissue"].map(is_truthy)]
+    if healthy.empty:
+        return set()
+    _, vital = ms_tissue_and_vital_flags(healthy)
+    # Count distinct targets only for peptides observed in vital tissue.
+    matches = pep_df.loc[
+        pep_df["peptide"].isin(healthy.loc[vital, "peptide"]), ["peptide", "gene_name"]
+    ]
+    unique = matches.drop_duplicates().drop_duplicates("peptide", keep=False)
+    return set(unique["gene_name"].astype(str))
 
 
 def _live_ms_int_value(live_by_label: pd.DataFrame, label: str, column: str) -> int:

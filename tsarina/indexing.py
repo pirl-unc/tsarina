@@ -76,8 +76,6 @@ def ensure_index_built(
     hitlist reports on stdout, which for ``tsarina hits`` carries the data, so
     its output goes to stderr instead: streamed while a known build runs, and
     otherwise captured and replayed only if an artifact actually changed.
-    Announcing a stale rebuild before it starts needs a public validity
-    predicate upstream (pirl-unc/hitlist#448).
 
     Parameters
     ----------
@@ -94,25 +92,24 @@ def ensure_index_built(
     Returns
     -------
     Path
-        Path to ``observations.parquet``.
+        Observations parquet in the active Hitlist generation.
     """
     from hitlist import build_mhc_bundle
     from hitlist.observations import is_built, observations_path
 
-    observations = observations_path()
     building = force or not is_built()
     if not building and not _sources_registered():
-        return observations
+        return observations_path()
 
     if building:
         if verbose:
             print(
-                "Building hitlist observations index (one-time ~2-5 min; cached afterwards)...",
+                "Building hitlist observations index (cached afterwards)...",
                 file=sys.stderr,
             )
         with redirect_stdout(sys.stderr):
             build_mhc_bundle(force=force)
-        return observations
+        return observations_path()
 
     before = _artifact_states()
     report = io.StringIO()
@@ -127,7 +124,9 @@ def ensure_index_built(
                 file=sys.stderr,
             )
         print(report.getvalue().rstrip(), file=sys.stderr)
-    return observations
+    # Even a mappings-only refresh can publish a new generation after the
+    # builder resolved the observations path.
+    return observations_path()
 
 
 def load_ms_evidence(
@@ -146,8 +145,8 @@ def load_ms_evidence(
     When *evidence_package* (or ``TSARINA_EVIDENCE_PACKAGE`` /
     ``HITLIST_EVIDENCE_PACKAGE``) is configured, reads from the verified
     Hitlist 2.x package via :func:`tsarina.evidence_store.load_evidence_store_ms_hits`.
-    Otherwise ensures the hitlist observations parquet exists (building if
-    needed) and runs a pushdown-filtered parquet read for ``mhc_class``,
+    Otherwise checks the Hitlist observations parquet (building if needed)
+    and runs a pushdown-filtered parquet read for ``mhc_class``,
     ``mhc_species``, ``gene_name``, and the peptide set.
 
     Parameters
@@ -166,8 +165,8 @@ def load_ms_evidence(
     columns
         Project the parquet read to these columns.
     auto_build
-        If True (default), route through :func:`ensure_index_built` so a
-        missing or stale index is built before the read.
+        If True (default), check freshness before the read. Peptide-only
+        queries need no mappings when Hitlist confirms current observations.
     drop_binding_assays
         If True (default), drop rows flagged as binding-assay data.
     include_binding
@@ -199,12 +198,15 @@ def load_ms_evidence(
             include_binding=include_binding,
         )
 
-    from hitlist import load_mhc_binding, load_mhc_elution
+    from hitlist import load_mhc_binding, load_mhc_elution, mhc_bundle_is_current
 
-    # One policy for every read: hitlist decides whether either artifact needs
-    # rebuilding, so a peptide-only read no longer skips that check either.
     if auto_build:
-        ensure_index_built()
+        # Panel batches use native observation columns. Rebuilding an unrelated
+        # mappings sidecar (e.g. for unavailable proteomes) can take minutes per
+        # batch. Gene filters and explicit projections can require that sidecar.
+        peptide_only = peptides is not None and gene_name is None and columns is None
+        if not peptide_only or mhc_bundle_is_current() is not True:
+            ensure_index_built()
 
     load_kwargs: dict = {
         "mhc_class": mhc_class,

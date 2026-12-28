@@ -116,11 +116,21 @@ def corpus_provenance(evidence_package: str | Path | None = None) -> dict:
 
     meta_path = observations_path().parent / "observations_meta.json"
     meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
-    sources = {
-        name: {key: source[key] for key in ("sha256", "size") if key in source}
-        for name, source in meta.get("sources", {}).items()
-        if name in ("iedb", "cedar")
-    }
+    # Hitlist keeps raw export digests in the provenance receipts and
+    # path/mtime fingerprints separately. Never copy local paths into the wheel.
+    receipts = meta.get("provenance", {}).get("sources", {})
+    sources = {}
+    for name in ("iedb", "cedar"):
+        source = meta.get("sources", {}).get(name, {})
+        receipt = receipts.get(name, {})
+        if not source and not receipt:
+            continue
+        export = {}
+        if (size := receipt.get("size_bytes", source.get("size"))) is not None:
+            export["size"] = size
+        if digest := receipt.get("sha256", source.get("sha256")):
+            export["sha256"] = digest
+        sources[name] = export
     return {
         "evidence_backend": "hitlist_observations",
         "hitlist_version": hitlist.__version__,
