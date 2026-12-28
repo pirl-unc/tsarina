@@ -13,12 +13,11 @@
 """Fragment-model QC (tsarina#108).
 
 Flagging logic is exercised with an injected ``length_fn`` so it runs in CI,
-which does not download pyensembl reference data. A single integration test
-hits real pyensembl and skips when the data is unavailable.
+which does not download pyensembl reference data. Integration tests use
+real pyensembl when release 112 is installed.
 """
 
 import pandas as pd
-import pytest
 
 from tsarina.qc import (
     MIN_CTA_PROTEIN_AA,
@@ -107,28 +106,15 @@ def test_custom_floor_is_respected():
 # ── Integration: real pyensembl (skips when reference data is absent) ──────────
 
 
-def _ensembl_or_skip():
-    try:
-        from pyensembl import EnsemblRelease
-
-        ensembl = EnsemblRelease(112)
-        ensembl.gene_by_id("ENSG00000198681")  # probe: triggers data load
-        return ensembl
-    except Exception as exc:  # data not downloaded in this environment (e.g. CI)
-        pytest.skip(f"pyensembl release 112 data unavailable: {exc}")
-
-
-def test_real_pyensembl_lengths_for_known_genes():
-    ensembl = _ensembl_or_skip()
+def test_real_pyensembl_lengths_for_known_genes(ensembl112):
     # GAGE12B is the 7-aa fragment; GAGE10 is the 116-aa real GAGE.
-    assert gene_max_protein_length("ENSG00000236737", ensembl=ensembl) == 7
-    assert gene_max_protein_length("ENSG00000215274", ensembl=ensembl) == 116
+    assert gene_max_protein_length("ENSG00000236737", ensembl=ensembl112) == 7
+    assert gene_max_protein_length("ENSG00000215274", ensembl=ensembl112) == 116
 
 
-def test_oncoref_canonical_targets_have_no_fragment_models():
+def test_oncoref_canonical_targets_have_no_fragment_models(ensembl112):
     from tsarina import CTA_gene_ids
 
-    _ensembl_or_skip()
     # Raw evidence includes rejected/noncoding candidates for audit. Only the
     # canonical target set must contain no fragment / no-protein gene models.
     # Still run the diagnostic over all evidence so rejected rows stay visible.

@@ -117,16 +117,7 @@ def test_oncoref_152_curation_reclassifications_and_evidence_fields():
     assert float(ev.loc["MAGEA6", "selection_unsafe_near_self_1mm_pct"]) > 50.0
 
 
-def test_ctag2_gene_peptides_prefers_clinically_cleared_lage1a_isoform():
-    import pytest
-
-    try:
-        from pyensembl import EnsemblRelease
-
-        EnsemblRelease(112).gene_by_id("ENSG00000126890")
-    except Exception as exc:
-        pytest.skip(f"pyensembl release 112 data unavailable: {exc}")
-
+def test_ctag2_gene_peptides_prefers_clinically_cleared_lage1a_isoform(ensembl112):
     from tsarina.peptides import gene_peptides
 
     peps = gene_peptides(["ENSG00000126890"], ensembl_release=112, lengths=(9,))
@@ -290,18 +281,9 @@ def test_partition_excludes_hschr_alternate_haplotypes_from_non_cta(monkeypatch)
     assert list(aliases["gene_id"]) == ["ENSG_PRAME_ALT"]
 
 
-def test_ensembl_112_partition_resolves_prame_and_magea6_alternate_haplotypes():
+def test_ensembl_112_partition_resolves_prame_and_magea6_alternate_haplotypes(ensembl112):
     """tsarina#187: real Ensembl 112 partition resolves PRAME and MAGEA6 HSCHR*
     alternate haplotypes so they do not self-veto their primary CTAs."""
-    import pytest
-
-    try:
-        from pyensembl import EnsemblRelease
-
-        EnsemblRelease(112).gene_by_id("ENSG00000185686")
-    except Exception as exc:
-        pytest.skip(f"pyensembl release 112 data unavailable: {exc}")
-
     from tsarina.partition import (
         CTA_partition_alternate_haplotype_aliases,
         CTA_partition_gene_ids,

@@ -89,3 +89,13 @@ def _stub_mhcflurry_predictor(monkeypatch):
         _UnstubbedMHCflurryPredictor(),
         raising=True,
     )
+
+
+@pytest.fixture
+def ensembl112():
+    """Use the local human reference without starting a download during a test."""
+    pyensembl = pytest.importorskip("pyensembl")
+    genome = pyensembl.EnsemblRelease(112)
+    if not genome.installed():
+        pytest.skip("PyEnsembl human release 112 is not installed")
+    return genome
