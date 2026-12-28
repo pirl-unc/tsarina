@@ -87,8 +87,8 @@ def _check_pyensembl_releases(
             key = f"{species}:{release}"
             try:
                 genome = EnsemblRelease(release=release, species=species)
-                _ = genome.db
-                cached[key] = True
+                # Opening genome.db can download missing source files.
+                cached[key] = genome.installed()
             except Exception:
                 cached[key] = False
     except Exception:

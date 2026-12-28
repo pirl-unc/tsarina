@@ -56,6 +56,29 @@ def test_status_text_and_json_are_read_only(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
+def test_status_inspects_pyensembl_without_initializing_a_database(monkeypatch):
+    from tsarina.cli_catalog import _check_pyensembl_releases
+
+    opened = []
+
+    class Release:
+        def __init__(self, release, species):
+            self.key = (species, release)
+
+        def installed(self):
+            return self.key == ("human", 112)
+
+        @property
+        def db(self):
+            opened.append(self.key)
+            raise AssertionError("Opening a missing Ensembl database can download references")
+
+    monkeypatch.setattr("pyensembl.EnsemblRelease", Release)
+    status = _check_pyensembl_releases()
+    assert opened == []
+    assert status["cached_releases"] == {"human:112": True, "mouse:115": False}
+
+
 @pytest.mark.parametrize("current,label", [(False, "stale"), (None, "unverified"), (True, "ready")])
 def test_status_distinguishes_hitlist_freshness_from_selection(
     tmp_path, monkeypatch, current, label
