@@ -7,3 +7,6 @@ include scripts/regenerate_gene_ms_safety_evidence.py
 include docs/vaccine-design.md
 include docs/vaccine-validation.md
 include examples/cta_vaccine_demo.py
+include tests/__init__.py tests/conftest.py
+recursive-include tests/fixtures *.json *.parquet
+recursive-include tests/data *.tsv *.md

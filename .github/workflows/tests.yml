@@ -62,6 +62,17 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
 
+      - name: Check test inputs in the source distribution
+        run: |
+          python -m pip install build
+          python -m build --sdist
+          unpacked=$(mktemp -d)
+          tar -xzf dist/tsarina-*.tar.gz -C "$unpacked" --strip-components=1
+          git ls-files -z tests scripts/develop.py scripts/fetch_docs_data.py \
+            scripts/regenerate_gene_ms_safety_evidence.py | while IFS= read -r -d '' file; do
+            cmp "$file" "$unpacked/$file" || exit 1
+          done
+
       - name: Lint with ruff
         run: |
           ruff check tsarina tests scripts/develop.py scripts/analyze_vaccine_tradeoffs.py scripts/fetch_docs_data.py scripts/regenerate_gene_ms_safety_evidence.py examples/cta_vaccine_demo.py
